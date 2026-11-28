@@ -159,6 +159,10 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 .idea/
 
+# Generated artifacts
+# 技能产物/图表等生成文件输出目录
+out/
+
 # Temporary files
 # 临时脚本/中间产物统一放在仓库根目录的 .tmp/ 下
 .tmp/

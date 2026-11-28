@@ -214,6 +214,13 @@ def build_summary(key: str, monthly: pd.DataFrame, source: str,
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows 控制台默认 GBK，中文 JSON 会被转成乱码；强制 UTF-8 输出
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+
     ap = argparse.ArgumentParser(description="拉取指数月度行情")
     ap.add_argument("--index", required=True,
                     help="指数标识，逗号分隔。支持：sh000001 / 000001 / 上证指数 / sz399001 / 深证成指 …")
