@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { createInterface } from 'readline'
 import { jsonParse, jsonStringify } from '../utils/slowOperations.js'
-import { debugTruncate } from './debugUtils.js'
+import { debugTruncate, redactSecrets } from './debugUtils.js'
 import type {
   SessionActivity,
   SessionDoneStatus,
@@ -369,9 +369,10 @@ export function createSessionSpawner(deps: SessionSpawnerDeps): SessionSpawner {
       if (child.stdout) {
         const rl = createInterface({ input: child.stdout })
         rl.on('line', line => {
-          // Write raw NDJSON to transcript file
+          // Write NDJSON to transcript file. Redacted first: these lines carry
+          // full tool results, and a tool result can be the contents of a .env.
           if (transcriptStream) {
-            transcriptStream.write(line + '\n')
+            transcriptStream.write(redactSecrets(line) + '\n')
           }
 
           // Log all messages flowing from the child CLI to the bridge

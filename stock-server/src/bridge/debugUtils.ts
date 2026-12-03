@@ -4,38 +4,18 @@ import {
 } from '../services/analytics/index.js'
 import { logForDebugging } from '../utils/debug.js'
 import { errorMessage } from '../utils/errors.js'
+import { redactSecrets } from '../utils/redactSecrets.js'
 import { jsonStringify } from '../utils/slowOperations.js'
 
 const DEBUG_MSG_LIMIT = 2000
 
-const SECRET_FIELD_NAMES = [
-  'session_ingress_token',
-  'environment_secret',
-  'access_token',
-  'secret',
-  'token',
-]
-
-const SECRET_PATTERN = new RegExp(
-  `"(${SECRET_FIELD_NAMES.join('|')})"\\s*:\\s*"([^"]*)"`,
-  'g',
-)
-
-const REDACT_MIN_LENGTH = 16
-
-export function redactSecrets(s: string): string {
-  return s.replace(SECRET_PATTERN, (_match, field: string, value: string) => {
-    if (value.length < REDACT_MIN_LENGTH) {
-      return `"${field}":"[REDACTED]"`
-    }
-    const redacted = `${value.slice(0, 8)}...${value.slice(-4)}`
-    return `"${field}":"${redacted}"`
-  })
-}
+// Re-exported so existing `from './debugUtils.js'` importers keep working;
+// the implementation lives in utils/ so non-bridge callers can use it too.
+export { redactSecrets }
 
 /** Truncate a string for debug logging, collapsing newlines. */
 export function debugTruncate(s: string): string {
-  const flat = s.replace(/\n/g, '\\n')
+  const flat = redactSecrets(s.replace(/\n/g, '\\n'))
   if (flat.length <= DEBUG_MSG_LIMIT) {
     return flat
   }

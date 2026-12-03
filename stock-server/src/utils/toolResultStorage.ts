@@ -20,6 +20,7 @@ import { logForDebugging } from './debug.js'
 import { getErrnoCode, toError } from './errors.js'
 import { formatFileSize } from './format.js'
 import { logError } from './log.js'
+import { redactSecrets } from './redactSecrets.js'
 import { getProjectDir } from './sessionStorage.js'
 import { jsonStringify } from './slowOperations.js'
 
@@ -152,7 +153,13 @@ export async function persistToolResult(
 
   await ensureToolResultsDir()
   const filepath = getToolResultPath(toolUseId, isJson)
-  const contentStr = isJson ? jsonStringify(content, null, 2) : content
+  // Redact before writing: a large tool result can be the contents of a .env
+  // or a config file, and this file is written to disk verbatim. The redacted
+  // string is used for the preview and originalSize too, so they stay
+  // consistent with what actually landed on disk.
+  const contentStr = redactSecrets(
+    isJson ? jsonStringify(content, null, 2) : content,
+  )
 
   // tool_use_id is unique per invocation and content is deterministic for a
   // given id, so skip if the file already exists. This prevents re-writing
