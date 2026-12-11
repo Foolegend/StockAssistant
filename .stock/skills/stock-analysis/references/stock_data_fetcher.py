@@ -49,6 +49,56 @@ def _log(msg):
 
 
 # ============================================================
+# SECTION 0: Chinese labels
+# The analysis prompt used to carry five EN->CN mapping tables. Emitting the
+# Chinese label next to the raw enum keeps that mapping out of the prompt
+# (and out of the model's reasoning) without losing information.
+# ============================================================
+
+_ALIGNMENT_CN = {
+    "strong_bullish": "强势多头排列",
+    "bullish": "多头排列",
+    "weak_bullish": "弱多排列",
+    "consolidation": "盘整",
+    "weak_bearish": "弱空排列",
+    "bearish": "空头排列",
+    "strong_bearish": "强势空头排列",
+    "insufficient_data": "数据不足",
+}
+
+_MACD_CN = {
+    "golden_cross_above_zero": "零轴上金叉",
+    "golden_cross": "金叉",
+    "crossing_above_zero": "上穿零轴",
+    "bullish": "多头运行",
+    "neutral": "中性",
+    "bearish": "空头运行",
+    "death_cross": "死叉",
+    "crossing_below_zero": "下穿零轴",
+    "insufficient_data": "数据不足",
+}
+
+_RSI_CN = {
+    "overbought": "超买",
+    "strong": "强势",
+    "neutral": "中性",
+    "weak": "弱势",
+    "oversold": "超卖",
+    "unknown": "未知",
+}
+
+_VOLUME_CN = {
+    "heavy_volume_up": "放量上涨",
+    "heavy_volume_down": "放量下跌",
+    "shrink_pullback": "缩量回调",
+    "shrink_up": "缩量上涨",
+    "normal": "正常",
+    "unknown": "未知",
+    "insufficient_data": "数据不足",
+}
+
+
+# ============================================================
 # SECTION 1: Stock Code Parser
 # ============================================================
 
@@ -731,13 +781,22 @@ def calc_ma(closes: list, periods: list) -> dict:
         result["alignment"] = "insufficient_data"
         result["alignment_detail"] = "insufficient_data"
 
+    result["alignment_detail_cn"] = _ALIGNMENT_CN.get(
+        result["alignment_detail"], result["alignment_detail"]
+    )
     return result
 
 
 def calc_macd(closes: list, fast: int = 12, slow: int = 26, signal: int = 9) -> dict:
     """Calculate MACD: DIF, DEA, Histogram, and cross signals."""
     if len(closes) < slow + signal:
-        return {"DIF": None, "DEA": None, "hist": None, "signal": "insufficient_data"}
+        return {
+            "DIF": None,
+            "DEA": None,
+            "hist": None,
+            "signal": "insufficient_data",
+            "signal_cn": _MACD_CN["insufficient_data"],
+        }
 
     ema_fast = calc_ema(closes, fast)
     ema_slow = calc_ema(closes, slow)
@@ -752,7 +811,13 @@ def calc_macd(closes: list, fast: int = 12, slow: int = 26, signal: int = 9) -> 
     # DEA = EMA of DIF
     valid_dif = [d for d in dif_list if d is not None]
     if len(valid_dif) < signal:
-        return {"DIF": None, "DEA": None, "hist": None, "signal": "insufficient_data"}
+        return {
+            "DIF": None,
+            "DEA": None,
+            "hist": None,
+            "signal": "insufficient_data",
+            "signal_cn": _MACD_CN["insufficient_data"],
+        }
 
     dea_list = calc_ema(valid_dif, signal)
 
@@ -791,6 +856,7 @@ def calc_macd(closes: list, fast: int = 12, slow: int = 26, signal: int = 9) -> 
         "DEA": round(curr_dea, 4) if curr_dea is not None else None,
         "hist": hist,
         "signal": macd_signal,
+        "signal_cn": _MACD_CN.get(macd_signal, macd_signal),
     }
 
 
@@ -840,13 +906,18 @@ def calc_rsi(closes: list, periods: list) -> dict:
     else:
         result["zone"] = "unknown"
 
+    result["zone_cn"] = _RSI_CN.get(result["zone"], result["zone"])
     return result
 
 
 def calc_volume_analysis(volumes: list, closes: list) -> dict:
     """Analyze volume patterns."""
     if len(volumes) < 6 or len(closes) < 2:
-        return {"vol_ratio": None, "trend": "insufficient_data"}
+        return {
+            "vol_ratio": None,
+            "trend": "insufficient_data",
+            "trend_cn": _VOLUME_CN["insufficient_data"],
+        }
 
     # 5-day average volume (excluding today)
     avg_vol_5 = sum(volumes[-6:-1]) / 5 if len(volumes) >= 6 else volumes[-1]
@@ -871,7 +942,11 @@ def calc_volume_analysis(volumes: list, closes: list) -> dict:
     else:
         trend = "normal"
 
-    return {"vol_ratio": vol_ratio, "trend": trend}
+    return {
+        "vol_ratio": vol_ratio,
+        "trend": trend,
+        "trend_cn": _VOLUME_CN.get(trend, trend),
+    }
 
 
 def calc_bias(closes: list, ma_data: dict) -> dict:
@@ -1022,6 +1097,40 @@ def calc_trend_score(ma_data: dict, macd_data: dict, rsi_data: dict,
 # SECTION 5: Main Orchestrator
 # ============================================================
 
+_REALTIME_FIELDS = (
+    "name",
+    "price",
+    "change_pct",
+    "change_amount",
+    "pre_close",
+    "open",
+    "high",
+    "low",
+    "volume",
+    "amount",
+    "pe_ratio",
+    "pb_ratio",
+    "volume_ratio",
+    "turnover_rate",
+    "currency",
+    "time",
+    "sector",
+    "industry",
+)
+
+
+def _trim_realtime(quote: dict) -> dict:
+    """Keep only the quote fields the dashboard renders.
+
+    The upstream fetchers return market caps, 52-week ranges, dividend yields
+    and other fields the analysis never reads; each one costs context tokens
+    for every stock in the batch.
+    """
+    if not quote:
+        return {}
+    return {key: quote[key] for key in _REALTIME_FIELDS if key in quote}
+
+
 def analyze_stock(code: str, days: int = 120, fetch_news: bool = False) -> dict:
     """Full analysis pipeline for a single stock."""
     market, normalized, display = classify_stock(code)
@@ -1067,7 +1176,7 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False) -> dict:
         "market": market,
         "name": raw.get("name", display),
         "data_source": raw.get("source", "unknown"),
-        "realtime": raw.get("realtime", {}),
+        "realtime": _trim_realtime(raw.get("realtime", {})),
         "indicators": {
             "ma": ma,
             "macd": macd,
@@ -1077,9 +1186,18 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False) -> dict:
             "support": support,
         },
         "trend_score": score,
-        "recent_bars": ohlcv[-10:],
+        "recent_bars": [
+            {
+                "date": bar.get("date"),
+                "high": bar.get("high"),
+                "low": bar.get("low"),
+                "close": bar.get("close"),
+                "volume": bar.get("volume"),
+                "pct_chg": bar.get("pct_chg"),
+            }
+            for bar in ohlcv[-5:]
+        ],
         "total_bars": len(ohlcv),
-        "fetch_time": datetime.now().isoformat(),
     }
     if news:
         result["news"] = news
@@ -1087,6 +1205,15 @@ def analyze_stock(code: str, days: int = 120, fetch_news: bool = False) -> dict:
 
 
 def main():
+    # When stdout is a pipe (the agent runs this through a shell), force UTF-8
+    # so Chinese names stay readable instead of being written in the console
+    # code page. A real console keeps its native encoding.
+    if not sys.stdout.isatty():
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except (AttributeError, OSError):
+            pass
+
     parser = argparse.ArgumentParser(description="Stock Data Fetcher")
     parser.add_argument("--stocks", required=True, help="Comma-separated stock codes")
     parser.add_argument("--days", type=int, default=120, help="History trading days")
@@ -1124,7 +1251,9 @@ def main():
         "total_success": len(results),
     }
 
-    print(json.dumps(output, ensure_ascii=False, indent=2))
+    # Compact separators: the JSON is machine-read, and the indentation was
+    # roughly a third of the payload the agent pays for in every analysis.
+    print(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
 
 
 if __name__ == "__main__":
