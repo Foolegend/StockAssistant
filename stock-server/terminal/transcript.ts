@@ -16,9 +16,32 @@
  * lifted out of the entry list.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
+const repoRoot = join(import.meta.dir, '..', '..');
+
+/** Mirrors the CLI's project directory sanitization. */
+function sanitizeProjectPath(path: string): string {
+  return path.replace(/[^a-zA-Z0-9]/g, '-');
+}
+
+function currentProjectDir(): string {
+  return join(
+    homedir(),
+    '.stock',
+    'projects',
+    sanitizeProjectPath(repoRoot),
+  );
+}
 
 /** One selectable answer of a pending AskUserQuestion. */
 export interface PendingQuestionOption {
@@ -218,6 +241,10 @@ function toolTarget(input: unknown): string | undefined {
 export function findCliSessionPath(id: string): string | null {
   const root = join(homedir(), '.stock', 'projects');
   if (!existsSync(root)) return null;
+  // Prefer the current project's copy: after resume the CLI writes new turns
+  // there, and old copies in other project dirs must not shadow it.
+  const current = join(currentProjectDir(), `${id}.jsonl`);
+  if (existsSync(current)) return current;
   try {
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
@@ -232,6 +259,27 @@ export function findCliSessionPath(id: string): string | null {
 
 export function hasCliSession(id: string): boolean {
   return findCliSessionPath(id) !== null;
+}
+
+/**
+ * The CLI only resumes session files under the current project directory
+ * (derived from the working directory).  Sessions created before the repo
+ * moved live under an older project dir, so copy the file into the current
+ * project dir before spawning `--resume`.
+ */
+export function prepareCliSessionResume(id: string): boolean {
+  const found = findCliSessionPath(id);
+  if (!found) return false;
+  const target = join(currentProjectDir(), `${id}.jsonl`);
+  if (found === target) return true;
+  try {
+    const dir = currentProjectDir();
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    copyFileSync(found, target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

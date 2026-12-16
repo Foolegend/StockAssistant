@@ -42,6 +42,7 @@ import {
   clearTranscriptCache,
   detectPendingApproval,
   hasCliSession,
+  prepareCliSessionResume,
   readTranscript,
   stripAnsi,
   type Transcript,
@@ -481,7 +482,12 @@ function spawnCli(session: Session, resume: boolean): void {
 
 function ensureLiveSession(session: Session): void {
   if (session.term && session.proc && session.alive) return;
-  const resume = session.started && hasCliSession(session.id);
+  let resume = session.started && hasCliSession(session.id);
+  if (resume && !prepareCliSessionResume(session.id)) {
+    // The session file exists only in another project dir and could not be
+    // migrated; starting a fresh CLI still works instead of exiting on resume.
+    resume = false;
+  }
   spawnCli(session, resume);
 }
 
