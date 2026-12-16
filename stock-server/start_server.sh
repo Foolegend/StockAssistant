@@ -195,8 +195,8 @@ fi
 export PATH="$(dirname "$BUN_EXE"):$PATH"
 
 # --- 依赖 -------------------------------------------------------------------
-if [[ ! -d "$BACK_ROOT/node_modules" ]]; then
-    echo "📦 未检测到依赖，正在执行 bun install ..."
+if [[ ! -d "$BACK_ROOT/node_modules" || ! -d "$BACK_ROOT/node_modules/sherpa-onnx-node" ]]; then
+    echo "📦 未检测到完整依赖，正在执行 bun install ..."
     (cd "$BACK_ROOT" && "$BUN_EXE" install)
 fi
 

@@ -712,6 +712,45 @@
   cursor: pointer;
 }
 
+.mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #d5e1ee;
+  color: #40536a;
+  background: #fff;
+}
+
+.mic:hover:not(:disabled) {
+  border-color: #aec4dd;
+  background: #f3f7fc;
+}
+
+.mic.unavailable {
+  color: #9aa6b5;
+  border-style: dashed;
+}
+
+.mic.recording {
+  border-color: #c08574;
+  color: #8a493c;
+  background: #fdf1ed;
+}
+
+.mic.recording:hover:not(:disabled) {
+  border-color: #b27360;
+  background: #fae6df;
+}
+
+.mic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c08574;
+  animation: transcript-pulse 1.2s ease-in-out infinite;
+}
+
 .send {
   border: 1px solid #315f9b;
   color: #fff;

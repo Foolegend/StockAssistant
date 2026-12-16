@@ -311,6 +311,22 @@
     <div class="composer-actions">
       <button
         type="button"
+        class="mic"
+        [class.recording]="voiceRecording"
+        [class.unavailable]="voiceAvailable === false"
+        [disabled]="voiceTranscribing || sending"
+        (click)="toggleVoice()"
+        [attr.aria-pressed]="voiceRecording"
+        [attr.aria-label]="voiceButtonLabel"
+        [title]="voiceButtonTitle"
+      >
+        @if (voiceRecording) {
+          <span class="mic-dot" aria-hidden="true"></span>
+        }
+        {{ voiceButtonLabel }}
+      </button>
+      <button
+        type="button"
         class="stop"
         (click)="stop()"
         [disabled]="!running"
@@ -328,8 +344,8 @@
     </div>
   </footer>
 
-  @if (error) {
-    <p class="composer-error">{{ error }}</p>
+  @if (error || voiceError) {
+    <p class="composer-error">{{ error || voiceError }}</p>
   }
 
   @if (previewImage) {

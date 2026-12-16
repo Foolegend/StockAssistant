@@ -19,8 +19,11 @@ import {
   SlashSuggestion,
 } from '../extensions/capabilities.types';
 import { MarkdownPipe } from '../shared/markdown.pipe';
+import { VoiceRecorder } from '../shared/voice-recorder';
 
 const API_BASE = 'http://127.0.0.1:8015';
+/** Recordings are cut off automatically at this length. */
+const MAX_VOICE_SECONDS = 60;
 
 /** One selectable answer of a pending AskUserQuestion. */
 interface PendingQuestionOption {
@@ -121,6 +124,15 @@ interface TranscriptPayload {
   pending_approval?: PendingApproval | null;
 }
 
+interface SpeechStatusPayload {
+  available?: boolean;
+  ready?: boolean;
+  needs_download?: boolean;
+  downloading?: boolean;
+  detail?: string;
+  progress?: { percent?: number };
+}
+
 /** Human-readable names for the tools the CLI may call. */
 const TOOL_LABELS: Record<string, string> = {
   bash: 'Bash',
@@ -208,8 +220,28 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   slashIndex = 0;
   private slashQuery = '';
 
+  /** Offline voice input state. */
+  voiceRecording = false;
+  voiceTranscribing = false;
+  voiceElapsed = 0;
+  voiceError: string | null = null;
+  /** null until the backend has reported whether offline STT is available. */
+  voiceAvailable: boolean | null = null;
+  /** True while the model has not been downloaded yet (first use downloads it). */
+  voiceNeedsDownload = false;
+  voiceDownloading = false;
+  voiceDownloadPercent: number | null = null;
+  private voiceUnavailableDetail = '';
+  private recorder?: VoiceRecorder;
+  private voiceTimer?: ReturnType<typeof setInterval>;
+  private voiceAbort?: AbortController;
+  private voiceStatusTimer?: ReturnType<typeof setInterval>;
+  private voiceStatusPolling = false;
+
   private source?: EventSource;
   private socket?: WebSocket;
+  /** In-flight connection attempt, reused by prewarm and send alike. */
+  private socketConnect?: Promise<void>;
   /** Session the open socket is attached to; it must match before reuse. */
   private socketSessionId?: string;
   /** Session whose first prompt has already been announced to the parent. */
@@ -220,6 +252,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
 
   constructor(private readonly cdr: ChangeDetectorRef) {
     void this.ensureCatalog();
+    void this.ensureSpeechStatus();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -229,8 +262,47 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     this.disposed = true;
+    this.cancelVoice();
     this.closeStream();
     this.closeSocket();
+  }
+
+  get voiceButtonLabel(): string {
+    if (this.voiceTranscribing) {
+      if (this.voiceDownloading) {
+        return this.voiceDownloadPercent !== null
+          ? `下载模型 ${this.voiceDownloadPercent}%`
+          : '下载模型…';
+      }
+      return '识别中…';
+    }
+    if (this.voiceRecording) return `录音中 ${this.voiceClock}`;
+    return '语音';
+  }
+
+  get voiceButtonTitle(): string {
+    if (this.voiceAvailable === false) {
+      return `离线语音不可用：${this.voiceUnavailableDetail}`;
+    }
+    if (this.voiceRecording) return '点击结束录音并转写为文字';
+    if (this.voiceTranscribing) {
+      if (this.voiceDownloading) {
+        return this.voiceDownloadPercent !== null
+          ? `首次使用：正在下载离线语音模型 ${this.voiceDownloadPercent}%`
+          : '首次使用：正在下载离线语音模型…';
+      }
+      return '正在本地转写录音…';
+    }
+    if (this.voiceNeedsDownload) {
+      return '首次使用时会自动下载离线语音模型，之后可完全离线使用';
+    }
+    return '离线语音输入：点击开始录音，再次点击结束并转写';
+  }
+
+  private get voiceClock(): string {
+    const seconds = Math.max(0, this.voiceElapsed);
+    const minutes = Math.floor(seconds / 60);
+    return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
   }
 
   get metaText(): string {
@@ -253,6 +325,8 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     // The socket is bound to the old session; reusing it would send the next
     // question to the previous session's CLI.
     this.closeSocket();
+    this.cancelVoice();
+    this.voiceError = null;
     this.turns = [];
     this.running = false;
     this.error = null;
@@ -265,6 +339,9 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     this.cdr.markForCheck();
     if (!this.sessionId) return;
     this.openStream();
+    // Connect the input channel as soon as the session is opened, so a
+    // historical session resumes its CLI before the first question is sent.
+    void this.ensureSocket().catch(() => undefined);
   }
 
   reload(): void {
@@ -878,6 +955,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     if (!text || this.sending) return;
     this.sending = true;
     this.error = null;
+    this.voiceError = null;
     try {
       await this.ensureSocket();
       const socket = this.socket;
@@ -908,6 +986,205 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
       this.error = '无法连接终端服务，请确认后端已启动';
       this.cdr.markForCheck();
     }
+  }
+
+  /** Checks whether the local transcription backend is ready. */
+  async ensureSpeechStatus(): Promise<void> {
+    try {
+      const response = await fetch(`${API_BASE}/speech/status`);
+      if (!response.ok) return;
+      const payload = (await response.json()) as SpeechStatusPayload;
+      this.applySpeechStatus(payload);
+    } catch {
+      // The backend may not be up yet; clicking the mic retries the check.
+    }
+  }
+
+  private applySpeechStatus(payload: SpeechStatusPayload): void {
+    this.voiceAvailable = payload.available === true;
+    this.voiceUnavailableDetail =
+      typeof payload.detail === 'string'
+        ? payload.detail
+        : '未配置离线语音识别';
+    this.voiceNeedsDownload = payload.needs_download === true;
+    this.voiceDownloading = payload.downloading === true;
+    this.voiceDownloadPercent =
+      typeof payload.progress?.percent === 'number'
+        ? payload.progress.percent
+        : null;
+    this.cdr.markForCheck();
+  }
+
+  /** Polls status while transcribing so a first-use model download shows progress. */
+  private startVoiceStatusPoll(): void {
+    if (this.voiceStatusTimer) return;
+    this.voiceStatusTimer = setInterval(() => {
+      if (this.voiceStatusPolling) return;
+      this.voiceStatusPolling = true;
+      void this.ensureSpeechStatus().finally(() => {
+        this.voiceStatusPolling = false;
+      });
+    }, 700);
+  }
+
+  private stopVoiceStatusPoll(): void {
+    if (this.voiceStatusTimer) {
+      clearInterval(this.voiceStatusTimer);
+      this.voiceStatusTimer = undefined;
+    }
+    this.voiceStatusPolling = false;
+  }
+
+  async toggleVoice(): Promise<void> {
+    if (this.voiceTranscribing) return;
+    if (this.voiceRecording) {
+      await this.stopVoice();
+      return;
+    }
+    await this.startVoice();
+  }
+
+  private async startVoice(): Promise<void> {
+    if (this.voiceRecording || this.voiceTranscribing) return;
+    this.voiceError = null;
+    if (this.voiceAvailable !== true) {
+      await this.ensureSpeechStatus();
+    }
+    if (this.voiceAvailable !== true) {
+      this.voiceError = `离线语音不可用：${this.voiceUnavailableDetail || '无法连接后端服务'}`;
+      this.cdr.markForCheck();
+      return;
+    }
+
+    const recorder = new VoiceRecorder();
+    try {
+      await recorder.start();
+    } catch (error) {
+      this.voiceError = this.microphoneError(error);
+      this.cdr.markForCheck();
+      return;
+    }
+    this.recorder = recorder;
+    this.voiceRecording = true;
+    this.voiceElapsed = 0;
+    const startedAt = performance.now();
+    this.voiceTimer = setInterval(() => {
+      this.voiceElapsed = Math.floor((performance.now() - startedAt) / 1000);
+      if (this.voiceElapsed >= MAX_VOICE_SECONDS) {
+        void this.stopVoice();
+        return;
+      }
+      this.cdr.markForCheck();
+    }, 250);
+    this.cdr.markForCheck();
+  }
+
+  private async stopVoice(): Promise<void> {
+    const recorder = this.recorder;
+    if (!this.voiceRecording || !recorder) return;
+    this.voiceRecording = false;
+    this.recorder = undefined;
+    this.clearVoiceTimer();
+    this.voiceTranscribing = true;
+    this.voiceError = null;
+    this.cdr.markForCheck();
+    this.startVoiceStatusPoll();
+
+    const abort = new AbortController();
+    this.voiceAbort = abort;
+    try {
+      const recording = await recorder.stop();
+      if (!recording || recording.durationMs < 300) {
+        this.voiceError = '录音时间太短，请点击语音后说完再结束';
+        return;
+      }
+      let response: Response;
+      try {
+        response = await fetch(`${API_BASE}/speech/transcribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: recording.wav,
+          signal: abort.signal,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return;
+        throw new Error('无法连接离线语音服务，请确认后端已启动');
+      }
+      const payload = (await response.json().catch(() => null)) as {
+        text?: string;
+        detail?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(
+          payload?.detail || `离线语音识别失败（${response.status}）`,
+        );
+      }
+      const text = (payload?.text ?? '').trim();
+      if (!text) {
+        this.voiceError = '没有识别到语音，请靠近麦克风再试一次';
+        return;
+      }
+      this.appendVoiceText(text);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      this.voiceError =
+        error instanceof Error && error.message
+          ? error.message
+          : '离线语音识别失败，请稍后重试';
+    } finally {
+      if (this.voiceAbort === abort) this.voiceAbort = undefined;
+      this.stopVoiceStatusPoll();
+      this.voiceTranscribing = false;
+      this.voiceDownloading = false;
+      this.voiceDownloadPercent = null;
+      this.cdr.markForCheck();
+      void this.ensureSpeechStatus();
+    }
+  }
+
+  private cancelVoice(): void {
+    this.stopVoiceStatusPoll();
+    this.voiceDownloading = false;
+    this.voiceDownloadPercent = null;
+    this.clearVoiceTimer();
+    this.voiceAbort?.abort();
+    this.voiceAbort = undefined;
+    this.recorder?.cancel();
+    this.recorder = undefined;
+    this.voiceRecording = false;
+    this.voiceTranscribing = false;
+    this.voiceElapsed = 0;
+  }
+
+  private clearVoiceTimer(): void {
+    if (!this.voiceTimer) return;
+    clearInterval(this.voiceTimer);
+    this.voiceTimer = undefined;
+  }
+
+  private appendVoiceText(text: string): void {
+    const current = this.draft;
+    const separator = current && !/\s$/.test(current) ? ' ' : '';
+    this.draft = `${current}${separator}${text}`;
+    this.onDraftInput();
+    this.focusComposer();
+  }
+
+  private microphoneError(error: unknown): string {
+    if (error instanceof Error && error.message === 'unsupported') {
+      return '当前浏览器不支持录音（需通过 localhost 或 HTTPS 访问，并使用新版 Chrome / Edge）';
+    }
+    const name = error instanceof Error ? error.name : '';
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      return '麦克风权限被拒绝，请在浏览器地址栏允许使用麦克风';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return '没有检测到麦克风设备';
+    }
+    if (name === 'NotReadableError') {
+      return '麦克风正被其他程序占用';
+    }
+    return '无法打开麦克风，请检查设备和浏览器权限';
   }
 
   focusComposer(): void {
@@ -992,46 +1269,65 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     ) {
       return Promise.resolve();
     }
+    if (
+      this.socket?.readyState === WebSocket.CONNECTING &&
+      this.socketSessionId === id &&
+      this.socketConnect
+    ) {
+      return this.socketConnect;
+    }
     this.closeSocket();
 
-    return new Promise<void>((resolve, reject) => {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const host =
-        window.location.hostname === 'localhost'
-          ? '127.0.0.1'
-          : window.location.hostname;
-      // `echo=0` keeps the server from replaying the whole terminal buffer.
-      const socket = new WebSocket(
-        `${protocol}//${host}:8015/terminal/ws?session=${encodeURIComponent(
-          id,
-        )}&cols=120&rows=40&echo=0`,
-      );
-      this.socket = socket;
-      this.socketSessionId = id;
-      // The promise must settle even when the socket closes before it opens,
-      // otherwise the composer waits forever and looks unresponsive.
-      let settled = false;
-      const settle = (action: () => void): void => {
-        if (settled) return;
-        settled = true;
-        action();
-      };
-      socket.onopen = () => settle(resolve);
-      socket.onerror = () => settle(() => reject(new Error('websocket error')));
-      socket.onclose = () => {
-        settle(() => reject(new Error('websocket closed')));
-        if (this.socket === socket) {
-          this.socket = undefined;
-          this.socketSessionId = undefined;
-        }
-      };
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host =
+      window.location.hostname === 'localhost'
+        ? '127.0.0.1'
+        : window.location.hostname;
+    // `echo=0` keeps the server from replaying the whole terminal buffer.
+    const socket = new WebSocket(
+      `${protocol}//${host}:8015/terminal/ws?session=${encodeURIComponent(
+        id,
+      )}&cols=120&rows=40&echo=0`,
+    );
+    this.socket = socket;
+    this.socketSessionId = id;
+
+    let resolveConnect!: () => void;
+    let rejectConnect!: (error: Error) => void;
+    const connectPromise = new Promise<void>((resolve, reject) => {
+      resolveConnect = resolve;
+      rejectConnect = reject;
     });
+    this.socketConnect = connectPromise;
+    // The promise must settle even when the socket closes before it opens,
+    // otherwise the composer waits forever and looks unresponsive.
+    let settled = false;
+    const settle = (action: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (this.socketConnect === connectPromise) {
+        this.socketConnect = undefined;
+      }
+      action();
+    };
+    socket.onopen = () => settle(resolveConnect);
+    socket.onerror = () =>
+      settle(() => rejectConnect(new Error('websocket error')));
+    socket.onclose = () => {
+      settle(() => rejectConnect(new Error('websocket closed')));
+      if (this.socket === socket) {
+        this.socket = undefined;
+        this.socketSessionId = undefined;
+      }
+    };
+    return connectPromise;
   }
 
   private closeSocket(): void {
     const socket = this.socket;
     this.socket = undefined;
     this.socketSessionId = undefined;
+    this.socketConnect = undefined;
     try {
       socket?.close();
     } catch {

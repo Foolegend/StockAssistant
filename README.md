@@ -28,7 +28,7 @@ StockAssistant 是一款集成多种金融分析技能（Skills）和 MCP（Mode
 
 ### 2. 前端（stock-ui）
 
-- **分析视图（默认）**：[transcript.component.ts](stock-ui/src/app/transcript/transcript.component.ts)，把 CLI 自己的会话转写（`~/.stock/projects/*/<id>.jsonl`）渲染成「用户提问 → 思考 → 工具调用（IN/OUT）→ 最终结论」的证据链，通过 SSE 实时更新；底部自带输入框，输入经 WebSocket 写回 CLI 的 REPL。`AskUserQuestion` 与终端里的权限确认框（`.stock/`、`.git/` 等安全路径即使在 bypass 模式下也会询问）都可以直接在分析视图里回答，回答以按键形式写回 PTY；也可一键切到原始终端处理
+- **分析视图（默认）**：[transcript.component.ts](stock-ui/src/app/transcript/transcript.component.ts)，把 CLI 自己的会话转写（`~/.stock/projects/*/<id>.jsonl`）渲染成「用户提问 → 思考 → 工具调用（IN/OUT）→ 最终结论」的证据链，通过 SSE 实时更新；底部自带输入框，输入经 WebSocket 写回 CLI 的 REPL；输入框旁有「语音」按钮，可在浏览器录音后由本机离线转写为文字并填入输入框（见下方「离线语音输入」）。`AskUserQuestion` 与终端里的权限确认框（`.stock/`、`.git/` 等安全路径即使在 bypass 模式下也会询问）都可以直接在分析视图里回答，回答以按键形式写回 PTY；也可一键切到原始终端处理
 - **原始终端（顶栏切换）**：[terminal.component.ts](stock-ui/src/app/terminal/terminal.component.ts)，基于 **xterm.js**，展示 CLI 的 Ink 界面原貌
 - 默认路由 `/` 重定向到 `/terminal`
 - WebSocket 连接：`ws://127.0.0.1:8015/terminal/ws?session=<id>&cols=...&rows=...`（加 `&echo=0` 可跳过缓冲区回放）
@@ -69,6 +69,8 @@ HTTP 接口：
 | GET | `/sessions/{id}/transcript` | 会话的完整结构化转写（轮次 / 思考 / 工具调用 / 结论） |
 | GET | `/sessions/{id}/transcript/stream` | 同上，但以 SSE 推送，转写变化即下发 |
 | GET | `/catalog` | 扩展清单：`.stock` 下的 agent / 技能 / 命令 / MCP / hook |
+| GET | `/speech/status` | 离线语音识别是否可用（模型与依赖检查） |
+| POST | `/speech/transcribe` | 请求体为 16-bit 单声道 WAV，返回本地转写文本 `{"text": "..."}` |
 | GET | `/agent/preferences` | 长期偏好列表 |
 | POST | `/agent/preferences` | 新增偏好（`content`、`category`） |
 | PATCH | `/agent/preferences/{id}` | 修改内容、分类或启用状态 |
@@ -193,6 +195,8 @@ Copy-Item stock-server\.env.example stock-server\.env
 | `INVEST_STOCK_PROVIDER_MANAGED_BY_HOST=1` | 忽略全局 CLI 的模型路由配置 |
 | `INVEST_TERMINAL_HOST` / `INVEST_TERMINAL_PORT` | 终端服务监听地址与端口（默认 `127.0.0.1:8015`） |
 | `INVEST_TERMINAL_DB` | 终端会话 SQLite 路径（默认 `stock-server/data/terminal-sessions.db`） |
+| `INVEST_SPEECH_MODEL` | 离线语音模型目录（默认 `stock-server/models/sense-voice-zh-en-ja-ko-yue-2024-07-17`，相对路径基于仓库根目录） |
+| `INVEST_SPEECH_LANGUAGE` | SenseVoice 识别语言，默认 `auto`（可选 `zh`、`en` 等） |
 
 技能脚本的 Python 依赖：
 
@@ -204,10 +208,20 @@ python -m venv .venv
 
 终端启动 CLI 时会把 `.venv` 放在子进程 `PATH` 最前面，技能脚本里的 `python` 会使用它。
 
+## 🎤 离线语音输入
+
+分析视图输入框右侧的「语音」按钮支持本地离线语音输入：点击开始录音（录满 60 秒自动结束），再次点击结束并转写，识别结果会追加到输入框，可编辑后再发送。浏览器只负责录音并编码为 16 kHz 单声道 WAV（几十 KB），POST 到本机 `/speech/transcribe`；音频和文本都不经过外网。
+
+识别在 **Bun 后端进程内**完成：通过 `sherpa-onnx-node` 加载 **SenseVoice-Small** int8 ONNX 模型（C++ ONNX Runtime，Windows 预编译二进制），模型不会加载到浏览器里，也不需要 Python。模型在首次转写时才加载并常驻内存（首次约 1 秒，之后通常 0.2 秒左右）。依赖已写入 `stock-server/package.json`，`start_all.*` / `start_server.*` 检测到缺少 `sherpa-onnx-node` 时会自动执行 `bun install`。
+
+**模型不进代码库**：`stock-server/models/` 已写入 `.gitignore`，克隆仓库时不包含模型文件。第一次点击「语音」并结束录音时，后端会自动下载所需模型（约 240 MB，来自 hf-mirror.com），按钮上实时显示下载进度，下载完成后自动转写并缓存；之后的所有识别都完全离线。下载中断时部分文件会保留在 `.part` 中，下次使用会自动重试。
+
+模型默认位于 `stock-server/models/sense-voice-zh-en-ja-ko-yue-2024-07-17`（含 `model.int8.onnx`、`tokens.txt`），可用 `INVEST_SPEECH_MODEL` 覆盖。`GET /speech/status` 返回当前模型路径、是否需要下载及下载进度（`ready` / `needs_download` / `downloading` / `progress`）。
+
 ## 📁 目录结构
 
 - `stock-server/`
-  - `terminal/`：PTY + WebSocket 服务与 CLI 参数注入
+  - `terminal/`：PTY + WebSocket 服务与 CLI 参数注入（含 `speech.ts`：Bun 进程内 SenseVoice 推理、首次使用自动下载模型）
   - `lib/`：`.stock` 扩展扫描（catalog / frontmatter）
   - `src/`：StockAssistant CLI 与分析引擎
   - `compat/`：运行时兼容层（环境变量映射、构建宏、原生包 stub）

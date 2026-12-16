@@ -19,6 +19,8 @@
  *   GET    /sessions/:id/transcript
  *   GET    /sessions/:id/transcript/stream   (SSE, live transcript)
  *   GET    /files/<repo-relative path>        (artifacts under out/)
+ *   GET    /speech/status                     (offline voice input availability)
+ *   POST   /speech/transcribe                 (WAV body -> local SenseVoice transcript)
  *   GET    /agent/preferences
  *   POST   /agent/preferences
  *   PATCH  /agent/preferences/:id
@@ -44,6 +46,12 @@ import {
   stripAnsi,
   type Transcript,
 } from './transcript';
+import {
+  MAX_SPEECH_AUDIO_BYTES,
+  SpeechError,
+  speechStatus,
+  transcribeWav,
+} from './speech';
 import { buildTerminalLaunch } from './wiring';
 
 const serverDir = import.meta.dir;
@@ -101,6 +109,8 @@ interface Session {
   ready: boolean;
   /** Tail of the CLI output, used to detect the ready marker. */
   readyProbe: string;
+  /** True once the ready marker was seen for the current CLI process. */
+  readyMarkerSeen: boolean;
   /** Input received before the CLI was ready, replayed once it is. */
   pendingInput: string[];
   /** Timer that replays the queued input, one chunk at a time. */
@@ -198,6 +208,13 @@ function artifactResponse(rawPath: string): Response {
 const READY_MARKER = '\u001b[?2004h';
 /** How long queued input waits for the ready marker before it is sent anyway. */
 const READY_FALLBACK_MS = 15_000;
+/**
+ * The CLI enables bracketed paste (our ready marker) in a layout effect, while
+ * the prompt input listener is registered in a passive effect right after.
+ * Flushing on the very same tick can deliver the first question before that
+ * listener exists, so give React a short moment to finish mounting the REPL.
+ */
+const READY_SETTLE_MS = 150;
 /** Gap between two replayed input chunks, so a burst is not read as a paste. */
 const REPLAY_GAP_MS = 220;
 
@@ -397,6 +414,7 @@ function spawnCli(session: Session, resume: boolean): void {
   session.decoder = decoder;
   session.ready = false;
   session.readyProbe = '';
+  session.readyMarkerSeen = false;
   session.pendingInput = [];
   if (session.flushTimer) {
     clearTimeout(session.flushTimer);
@@ -416,9 +434,12 @@ function spawnCli(session: Session, resume: boolean): void {
       if (!session.ready) {
         // The marker can be split across two chunks, so keep a short tail.
         session.readyProbe = (session.readyProbe + text).slice(-64);
-        if (session.readyProbe.includes(READY_MARKER)) {
-          session.ready = true;
-          flushPendingInput(session);
+        if (
+          !session.readyMarkerSeen &&
+          session.readyProbe.includes(READY_MARKER)
+        ) {
+          session.readyMarkerSeen = true;
+          scheduleReady(session);
         }
       }
     },
@@ -488,6 +509,21 @@ function flushPendingInput(session: Session): void {
   }
 }
 
+/** Marks the CLI ready shortly after the marker, then replays queued input. */
+function scheduleReady(session: Session): void {
+  if (session.ready) return;
+  if (session.readyTimer) {
+    clearTimeout(session.readyTimer);
+    session.readyTimer = undefined;
+  }
+  session.readyTimer = setTimeout(() => {
+    session.readyTimer = undefined;
+    if (session.ready || !session.alive) return;
+    session.ready = true;
+    flushPendingInput(session);
+  }, READY_SETTLE_MS);
+}
+
 /**
  * Sends input to the CLI, or queues it while the CLI is still booting.
  *
@@ -495,9 +531,13 @@ function flushPendingInput(session: Session): void {
  * an early keystroke would disappear without a trace.
  */
 function writeInput(session: Session, data: string): void {
-  if (!session.ready) {
+  if (
+    !session.ready ||
+    session.flushTimer ||
+    session.pendingInput.length > 0
+  ) {
     session.pendingInput.push(data);
-    if (!session.readyTimer) {
+    if (!session.ready && !session.readyTimer) {
       session.readyTimer = setTimeout(() => {
         session.readyTimer = undefined;
         if (session.ready) return;
@@ -505,6 +545,9 @@ function writeInput(session: Session, data: string): void {
         session.ready = true;
         flushPendingInput(session);
       }, READY_FALLBACK_MS);
+    }
+    if (session.ready && !session.flushTimer) {
+      flushPendingInput(session);
     }
     return;
   }
@@ -534,6 +577,7 @@ function createSession(cols: number, rows: number, title?: string): Session {
     started: true,
     ready: false,
     readyProbe: '',
+    readyMarkerSeen: false,
     pendingInput: [],
   };
   sessions.set(id, session);
@@ -569,6 +613,7 @@ function loadPersistedSessions(): void {
       started: row.started,
       ready: false,
       readyProbe: '',
+      readyMarkerSeen: false,
       pendingInput: [],
     });
   }
@@ -698,6 +743,46 @@ const server = Bun.serve<SocketData>({
     if (method === 'GET' && url.pathname === '/catalog') {
       const extensions = loadStockExtensions(repoRoot);
       return json(extensions.catalog);
+    }
+
+    // Offline voice input: in-process SenseVoice transcription of WAV audio.
+    if (method === 'GET' && url.pathname === '/speech/status') {
+      try {
+        return json(await speechStatus());
+      } catch (error) {
+        return json(
+          {
+            available: false,
+            engine: 'sensevoice',
+            detail:
+              error instanceof Error ? error.message : '离线语音状态检查失败',
+          },
+          500,
+        );
+      }
+    }
+
+    if (method === 'POST' && url.pathname === '/speech/transcribe') {
+      const length = Number(request.headers.get('content-length')) || 0;
+      if (length > MAX_SPEECH_AUDIO_BYTES) {
+        return json({ detail: '音频过长，请控制在 60 秒以内' }, 413);
+      }
+      const audio = new Uint8Array(await request.arrayBuffer());
+      if (!audio.byteLength) {
+        return json({ detail: '音频数据为空' }, 400);
+      }
+      if (audio.byteLength > MAX_SPEECH_AUDIO_BYTES) {
+        return json({ detail: '音频过长，请控制在 60 秒以内' }, 413);
+      }
+      try {
+        const result = await transcribeWav(audio);
+        return json({ text: result.text });
+      } catch (error) {
+        const detail =
+          error instanceof Error ? error.message : '离线语音识别失败';
+        const status = error instanceof SpeechError && error.unavailable ? 503 : 422;
+        return json({ detail }, status);
+      }
     }
 
     if (url.pathname === '/agent/preferences') {

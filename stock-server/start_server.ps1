@@ -43,8 +43,8 @@ if (-not $bun) {
     exit 1
 }
 
-if (-not (Test-Path (Join-Path $BackRoot 'node_modules'))) {
-    Write-Host '📦 未检测到依赖，正在执行 bun install ...' -ForegroundColor Yellow
+if (-not (Test-Path (Join-Path $BackRoot 'node_modules')) -or -not (Test-Path (Join-Path $BackRoot 'node_modules\sherpa-onnx-node'))) {
+    Write-Host '📦 未检测到完整依赖，正在执行 bun install ...' -ForegroundColor Yellow
     Push-Location $BackRoot
     try {
         & $bun install

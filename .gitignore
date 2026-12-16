@@ -182,6 +182,9 @@ conversation_history/
 # Persistent conversation checkpoints and history
 stock-server/data/
 
+# Downloaded offline speech model (auto-downloaded on first use)
+stock-server/models/
+
 # Backend shared modules (not a Python build artifact)
 !stock-server/lib/
 !stock-server/lib/**
