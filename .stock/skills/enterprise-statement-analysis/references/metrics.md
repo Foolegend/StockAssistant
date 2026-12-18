@@ -16,21 +16,29 @@
 ```
 毛利 = 营业收入 − 营业成本
 毛利率 = 毛利 / 营业收入 × 100%
+毛利同比 = (本期毛利 / 上期毛利 − 1) × 100%
+毛利率同比变动 = 本期毛利率 − 上期毛利率（百分点）
 
 核心利润 = 营业收入 − 营业成本 − 税金及附加
            − 销售费用 − 管理费用 − 研发费用 − 利息费用
 核心利润率 = 核心利润 / 营业收入 × 100%
 
-营业利润 = 核心利润 + 其他收益 + 杂项收益 + 资产处置收益
+营业利润 = 营业收入 − 营业成本 − 税金及附加 − 销售费用 − 管理费用
+           − 研发费用 − 财务费用 + 其他收益 + 投资收益
+           + 公允价值变动收益 + 资产处置收益
+           − 资产减值损失 − 信用减值损失 + 其他项目
+         = 核心利润 + 其他收益 + 杂项收益 + 资产处置收益
            − 资产减值损失 − 信用减值损失 + 其他项目
 利润总额 = 营业利润 + 营业外收入 − 营业外支出
 净利润 = 利润总额 − 所得税费用
+归母净利润 = 净利润 − 少数股东损益
 
 杂项收益 = 利息收入 + 投资收益 + 公允价值变动收益
 ```
 
 **口径注意**：
 
+- 计算来源：**核心利润**由脚本按公式计算；**营业利润、利润总额、净利润**由脚本直接读取利润表科目（`operating_profit`、`total_profit`、`net_profit`），不反算，以保持与报表口径一致。
 - `营业收入` 优先用利润表的“营业收入”（`OPERATE_INCOME`），不是“营业总收入”。营业总收入可能包含利息收入、已赚保费、手续费及佣金收入。
 - `利息费用` 优先用财务费用明细中的“利息费用”（`FE_INTEREST_EXPENSE`）；金融企业用“利息支出”（`INTEREST_EXPENSE`）。
 - 利息收入：优先用营业总收入中的“利息收入”（`INTEREST_INCOME`）；若没有，才用财务费用中的“利息收入”（`FE_INTEREST_INCOME`），后者可能已经影响核心利润的口径，需在报告中说明。
@@ -166,6 +174,10 @@ ROA = 净利润 / 平均总资产 × 100%
 |---|---|---|
 | 核心利润为负 | < 0 | 产品/服务是否还有竞争力？成本结构能否改善？ |
 | 核心利润率持续下降 | 连续 2~3 年下降 | 价格战、成本上升、产品老化还是会计估计？ |
+| 毛利为负 | 毛利率 < 0 | 售价低于成本？成本结构或成本结转是否有误？ |
+| 毛利率下降 | 同比下降 ≥ 5 个百分点 | 降价、原材料成本上升、产品结构变化还是成本结转政策？ |
+| 毛利率连续下降 | 连续 3 年下降 | 竞争力是否持续削弱？是否用费用或非经常性收益掩盖？ |
+| 毛利率上升且存货大增 | 同比升 > 2 个百分点且存货增速 > 30% | 存货积压、少转成本调节利润还是产品结构升级？ |
 | 获现率低 | < 0.8（存货周转 > 2 时） | 应收/存货/预付款增加？收入确认政策？ |
 | 应收增速远超收入 | 差距 > 20 个百分点 | 放宽信用、提前确认收入、关联方赊销？ |
 | 存货周转低 | < 2 次/年（非长周期行业） | 积压、跌价、少转成本？ |
@@ -218,7 +230,7 @@ empty_periods: [...]
 
 ### 4.2 analyze_statements.py 输出
 
-- `metrics.<period>`：`revenue_yi`, `growth`, `profit_structure`, `assets`, `capital`, `cashflow`, `quality`, `data_notes`。
+- `metrics.<period>`：`revenue_yi`, `operating_cost_yi`, `gross_profit_yi`, `growth`（含 `gross_profit_yoy_pct`）, `profit_structure`, `assets`, `capital`, `cashflow`, `quality`（含 `gross_margin_pct`、`gross_margin_change_pp`）, `data_notes`。
 - `latest`：最新期 `metrics` 的副本。
 - `parent_analysis`：`periods`, `latest`, `latest_metrics`；`latest_metrics` 含 `controlling_investment_yi`、`expansion_effect_yi`、`expansion_multiple`、母子公司利润/投资收益差异。
 - `signals`：`level`（high/medium/info）、`category`、`id`、`message`、`evidence`、`period`。

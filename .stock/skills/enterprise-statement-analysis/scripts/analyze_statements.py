@@ -143,6 +143,14 @@ def _financial_liabilities(balance: dict[str, Any]) -> float | None:
     return core
 
 
+def _gross_profit(income: dict[str, Any]) -> float | None:
+    revenue = _first(income.get("operating_income"), income.get("total_operating_income"))
+    cost = income.get("operating_cost")
+    if revenue is None or cost is None:
+        return None
+    return revenue - cost
+
+
 def _core_profit(income: dict[str, Any]) -> tuple[float | None, list[str]]:
     missing: list[str] = []
     revenue = _first(income.get("operating_income"), income.get("total_operating_income"))
@@ -318,9 +326,14 @@ def analyze_period(
     operating_profit = income.get("operating_profit")
     asset_disposal = income.get("asset_disposal_income")
 
-    gross_profit = None
-    if revenue is not None and operating_cost is not None:
-        gross_profit = revenue - operating_cost
+    gross_profit = _gross_profit(income)
+    prev_gross_profit = _gross_profit(prev_income) if previous else None
+    prev_revenue = _first(prev_income.get("operating_income"), prev_income.get("total_operating_income")) if previous else None
+    gross_margin = safe_div(gross_profit, revenue)
+    prev_gross_margin = safe_div(prev_gross_profit, prev_revenue)
+    gross_margin_change_pp = None
+    if gross_margin is not None and prev_gross_margin is not None:
+        gross_margin_change_pp = round((gross_margin - prev_gross_margin) * 100.0, 2)
 
     # Profit structure ("三支柱两减值").
     profit_structure: dict[str, Any] = {
@@ -559,6 +572,7 @@ def analyze_period(
         "roe_pct": None if roe is None else round(roe * 100, 2),
         "roa_pct": None if roa is None else round(roa * 100, 2),
         "gross_margin_pct": ratio_pct(gross_profit, revenue),
+        "gross_margin_change_pp": gross_margin_change_pp,
         "core_margin_pct": ratio_pct(core_profit, revenue),
         "net_margin_pct": ratio_pct(net_profit, revenue),
         "parent_net_margin_pct": ratio_pct(parent_net_profit, revenue),
@@ -570,6 +584,7 @@ def analyze_period(
 
     growth = {
         "revenue_yoy_pct": pct_change(revenue, prev_income.get("operating_income") or prev_income.get("total_operating_income")) if previous else None,
+        "gross_profit_yoy_pct": pct_change(gross_profit, prev_gross_profit) if previous else None,
         "core_profit_yoy_pct": pct_change(core_profit, _core_profit(prev_income)[0]) if previous else None,
         "net_profit_yoy_pct": pct_change(net_profit, prev_income.get("net_profit")) if previous else None,
         "parent_net_profit_yoy_pct": pct_change(parent_net_profit, prev_income.get("parent_net_profit")) if previous else None,
@@ -582,6 +597,7 @@ def analyze_period(
         "is_financial": is_financial,
         "revenue_yi": to_yi(revenue),
         "total_operating_income_yi": to_yi(total_operating_income),
+        "operating_cost_yi": to_yi(operating_cost),
         "gross_profit_yi": to_yi(gross_profit),
         "growth": growth,
         "profit_structure": profit_structure,
@@ -640,6 +656,28 @@ def _signals(
         add("high", "profit_quality", "core_profit_negative", "营业收入未带来正的核心利润", f"{latest} 核心利润 {core:,.2f} 亿元")
     if quality.get("core_margin_pct") is not None and quality["core_margin_pct"] < 0:
         add("high", "profit_quality", "core_margin_negative", "核心利润率为负，主营经营亏损", f"{latest} 核心利润率 {quality['core_margin_pct']:.2f}%")
+
+    gross_margin = quality.get("gross_margin_pct")
+    gross_margin_change = quality.get("gross_margin_change_pp")
+    if gross_margin is not None and gross_margin < 0:
+        add("high", "profit_quality", "gross_margin_negative", "营业成本高于营业收入，毛利为负", f"{latest} 毛利率 {gross_margin:.2f}%")
+    if gross_margin_change is not None and gross_margin_change <= -5:
+        add(
+            "high" if gross_margin_change <= -10 else "medium",
+            "profit_quality",
+            "gross_margin_drop",
+            "毛利率下降，关注产品降价、成本上升或产品结构变化",
+            f"{latest} 毛利率 {gross_margin:.2f}%，同比变动 {gross_margin_change:+.2f} 个百分点",
+        )
+    inventory_growth = quality.get("inventory_growth_pct")
+    if gross_margin_change is not None and gross_margin_change > 2 and inventory_growth is not None and inventory_growth > 30:
+        add(
+            "info",
+            "profit_quality",
+            "gross_margin_up_inventory_build",
+            "毛利率上升同时存货大增，核查少转成本或存货积压调节利润",
+            f"{latest} 毛利率同比变动 {gross_margin_change:+.2f} 个百分点，存货同比 {inventory_growth:.2f}%",
+        )
 
     inventory_turnover = quality.get("inventory_turnover")
     # The book's 1.2~1.5x benchmark is explicitly conditioned on inventory
@@ -734,6 +772,9 @@ def _signals(
         recent_core = [metrics[p]["quality"].get("core_margin_pct") for p in periods[-3:]]
         if all(value is not None for value in recent_core) and recent_core[0] > recent_core[1] > recent_core[2]:
             add("medium", "profit_quality", "core_margin_decline_3y", "核心利润率连续三年下降", f"{periods[-3]}~{latest} 核心利润率持续走低")
+        recent_gross = [metrics[p]["quality"].get("gross_margin_pct") for p in periods[-3:]]
+        if all(value is not None for value in recent_gross) and recent_gross[0] > recent_gross[1] > recent_gross[2]:
+            add("medium", "profit_quality", "gross_margin_decline_3y", "毛利率连续三年下降", f"{periods[-3]}~{latest} 毛利率持续走低")
 
     return signals
 
@@ -968,6 +1009,10 @@ def _questions(
         questions.insert(0, "其他应收款占比高：核查资金流向、是否流向控股股东/关联方、是否计提足额减值。")
     if "cash_conversion_low" in ids or "cash_conversion_weak" in ids:
         questions.insert(0, "利润有、现金少：核查应收、存货、预付款和合同资产的增加，以及收入确认政策。")
+    if "gross_margin_drop" in ids or "gross_margin_decline_3y" in ids:
+        questions.insert(0, "毛利率下降：核查产品售价、原材料成本、产品结构变化及成本结转政策。")
+    if "gross_margin_up_inventory_build" in ids:
+        questions.insert(0, "毛利率上升且存货大增：核查是否少转成本、存货跌价准备是否充分。")
     if parent_analysis is None:
         questions.insert(0, "补充母公司资产负债表、利润表和现金流量表，以判断控制性投资扩张效应和分红能力。")
     if is_financial:
@@ -1007,6 +1052,8 @@ def render_markdown(result: dict[str, Any]) -> str:
                 values.append(fmt_money(node))
             elif fmt == "pct":
                 values.append(fmt_pct(node))
+            elif fmt == "pp":
+                values.append("—" if node is None else f"{node:+.2f}")
             else:
                 values.append(fmt_ratio(node))
         return f"| {label} | " + " | ".join(values) + " |"
@@ -1016,7 +1063,9 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.append("| 指标（亿元） | " + " | ".join(periods) + " |")
     lines.append("|---|" + "|".join(["---:"] * len(periods)) + "|")
     lines.append(row("营业收入", ("revenue_yi",)))
+    lines.append(row("营业成本", ("operating_cost_yi",)))
     lines.append(row("毛利", ("gross_profit_yi",)))
+    lines.append(row("毛利同比", ("growth", "gross_profit_yoy_pct"), "pct"))
     lines.append(row("核心利润", ("profit_structure", "core_profit_yi")))
     lines.append(row("营业利润", ("profit_structure", "operating_profit_yi")))
     lines.append(row("净利润", ("profit_structure", "net_profit_yi")))
@@ -1026,6 +1075,7 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines.append("| 比率 | " + " | ".join(periods) + " |")
     lines.append("|---|" + "|".join(["---:"] * len(periods)) + "|")
     lines.append(row("毛利率", ("quality", "gross_margin_pct"), "pct"))
+    lines.append(row("毛利率同比变动（百分点）", ("quality", "gross_margin_change_pp"), "pp"))
     lines.append(row("核心利润率", ("quality", "core_margin_pct"), "pct"))
     lines.append(row("净利率", ("quality", "net_margin_pct"), "pct"))
     lines.append(row("ROE", ("quality", "roe_pct"), "pct"))
@@ -1061,7 +1111,8 @@ def render_markdown(result: dict[str, Any]) -> str:
                      f"获现率 {fmt_ratio(cash.get('cash_conversion'))}，"
                      f"资本开支/经营现金流 {fmt_ratio(cash.get('capex_to_ocf'))}，"
                      f"自由现金流 {fmt_money(cash.get('free_cash_flow_yi'))} 亿元。")
-        lines.append(f"- 资产质量：应收/收入 {fmt_pct(quality.get('receivables_to_revenue_pct'))}，"
+        lines.append(f"- 资产质量：毛利率 {fmt_pct(quality.get('gross_margin_pct'))}，"
+                     f"应收/收入 {fmt_pct(quality.get('receivables_to_revenue_pct'))}，"
                      f"存货周转 {fmt_ratio(quality.get('inventory_turnover'))} 次，"
                      f"商誉/净资产 {fmt_pct(quality.get('goodwill_to_equity_pct'))}，"
                      f"其他应收款/总资产 {fmt_pct(quality.get('other_receivables_to_assets_pct'))}。")
