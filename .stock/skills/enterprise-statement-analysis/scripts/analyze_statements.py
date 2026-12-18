@@ -529,6 +529,26 @@ def analyze_period(
     fixed_assets = balance.get("fixed_assets")
     avg_fixed_assets = average(fixed_assets, prev_balance.get("fixed_assets") if prev_balance else None)
     fixed_asset_turnover = safe_div(revenue, avg_fixed_assets)
+    # 资产轻重（《火眼金睛读财报》扩展口径）：长期经营资产（含商誉）/ 经营资产。
+    heavy_asset_keys = (
+        "fixed_assets",
+        "construction_in_progress",
+        "intangible_assets",
+        "right_of_use_assets",
+        "productive_biological_assets",
+        "goodwill",
+    )
+    heavy_assets = sum_keys(balance, heavy_asset_keys)
+    asset_intensity = safe_div(heavy_assets, operating_assets)
+    current_assets = balance.get("current_assets")
+    current_liabilities = balance.get("current_liabilities")
+    current_ratio = safe_div(current_assets, current_liabilities)
+    # 采购端：应付票据+应付账款 vs 存货，观察占用供应商资金的能力。
+    if balance.get("notes_and_accounts_payable") is not None:
+        payables = balance.get("notes_and_accounts_payable")
+    else:
+        payables = _sum_or_zero(balance.get("notes_payable"), balance.get("accounts_payable"))
+    payables_to_inventory = safe_div(payables, balance.get("inventory"))
     short_term_debt = _sum_or_zero(
         balance.get("short_term_loans"),
         balance.get("noncurrent_liabilities_due_within_one_year"),
@@ -569,6 +589,10 @@ def analyze_period(
         "monetary_funds_to_assets_pct": ratio_pct(monetary_funds, total_assets),
         "monetary_funds_to_short_term_debt": round_or_none(safe_div(monetary_funds, short_term_debt), 2),
         "fixed_asset_turnover_net": round_or_none(fixed_asset_turnover, 2),
+        "asset_intensity_pct": ratio_pct(heavy_assets, operating_assets),
+        "current_ratio": round_or_none(current_ratio, 2),
+        "payables_yi": to_yi(payables),
+        "payables_to_inventory": round_or_none(payables_to_inventory, 2),
         "roe_pct": None if roe is None else round(roe * 100, 2),
         "roa_pct": None if roa is None else round(roa * 100, 2),
         "gross_margin_pct": ratio_pct(gross_profit, revenue),
@@ -721,6 +745,30 @@ def _signals(
             add("medium", "asset_quality", "inventory_turnover_low", "存货周转慢，关注积压与跌价风险", f"{latest} 存货周转率 {inventory_turnover:.2f} 次/年")
     if quality.get("cip_to_fixed_assets_pct") is not None and quality["cip_to_fixed_assets_pct"] > 50:
         add("medium", "asset_quality", "cip_high", "在建工程占固定资产比重高，关注转固与产能消化", f"{latest} 在建工程/固定资产 {quality['cip_to_fixed_assets_pct']:.2f}%")
+    if quality.get("asset_intensity_pct") is not None and quality["asset_intensity_pct"] > 50:
+        add(
+            "info",
+            "asset_quality",
+            "heavy_asset_model",
+            "重资产模式：关注收入规模、产能利用率与长期资产减值风险",
+            f"{latest} 长期经营资产（含商誉）/经营资产 {quality['asset_intensity_pct']:.2f}%",
+        )
+    if quality.get("current_ratio") is not None and quality["current_ratio"] < 1:
+        add(
+            "info",
+            "financial_risk",
+            "current_ratio_low",
+            "流动比率低于 1，需结合流动负债结构判断（经营性负债为主且“两头吃”强时未必危险）",
+            f"{latest} 流动比率 {quality['current_ratio']:.2f}",
+        )
+    if quality.get("payables_to_inventory") is not None and quality["payables_to_inventory"] > 1.5:
+        add(
+            "info",
+            "business_credit",
+            "supplier_credit_strong",
+            "应付账款相对存货较高，可能占用供应商资金；结合经营现金流和账龄核查是否拖欠",
+            f"{latest} 应付票据及应付账款/存货 {quality['payables_to_inventory']:.2f}",
+        )
 
     non_op_share = assets.get("non_operating_assets_share_pct")
     non_op_return = assets.get("non_operating_asset_return_pct")
@@ -928,6 +976,12 @@ def analyze(data: dict[str, Any]) -> dict[str, Any]:
     if any(metrics[p]["quality"].get("fixed_asset_turnover_net") is not None for p in periods):
         caveats.append("固定资产周转率按报表净值计算；书中强调应使用固定资产原值（见附注），否则折旧会系统性抬高周转率。")
     caveats.append("核心利润获现率 1.2~1.5 倍是书中的经验参考，受存货周转、行业周期和预收/应付模式影响，不能当作普适阈值。")
+    latest_asset_intensity = metrics[latest]["quality"].get("asset_intensity_pct")
+    if latest_asset_intensity is not None and latest_asset_intensity > 50:
+        caveats.append(
+            f"最新期重资产比例 {latest_asset_intensity:.2f}%（长期经营资产含商誉/经营资产）；"
+            "重资产企业需要更高的获现率来补偿折旧摊销和利息，且收入与长期资产长期不匹配会加大减值风险。"
+        )
     latest_inventory_turnover = metrics[latest]["quality"].get("inventory_turnover")
     if latest_inventory_turnover is not None and latest_inventory_turnover < 2:
         caveats.append(
@@ -1015,6 +1069,12 @@ def _questions(
         questions.insert(0, "毛利率上升且存货大增：核查是否少转成本、存货跌价准备是否充分。")
     if parent_analysis is None:
         questions.insert(0, "补充母公司资产负债表、利润表和现金流量表，以判断控制性投资扩张效应和分红能力。")
+    if "heavy_asset_model" in ids:
+        questions.insert(0, "重资产模式：收入增长能否消化长期资产？产能利用率、折旧压力和减值测试假设如何？")
+    if "current_ratio_low" in ids:
+        questions.insert(0, "流动比率低于 1：流动负债中经营性负债与金融性负债各占多少？是否为“两头吃”模式？")
+    if "supplier_credit_strong" in ids:
+        questions.insert(0, "应付账款相对存货较高：核查应付账款账龄、付款政策及是否存在拖欠或资金链压力。")
     if is_financial:
         questions.insert(0, "金融企业：补充净息差、不良率、拨备覆盖率、资本充足率等行业指标，通用八看框架仅作辅助。")
     return _dedupe(questions)
@@ -1116,6 +1176,9 @@ def render_markdown(result: dict[str, Any]) -> str:
                      f"存货周转 {fmt_ratio(quality.get('inventory_turnover'))} 次，"
                      f"商誉/净资产 {fmt_pct(quality.get('goodwill_to_equity_pct'))}，"
                      f"其他应收款/总资产 {fmt_pct(quality.get('other_receivables_to_assets_pct'))}。")
+        lines.append(f"- 资产轻重与偿债：重资产比例 {fmt_pct(quality.get('asset_intensity_pct'))}，"
+                     f"流动比率 {fmt_ratio(quality.get('current_ratio'))}，"
+                     f"应付票据及应付账款/存货 {fmt_ratio(quality.get('payables_to_inventory'))}。")
     lines.append("")
 
     if result.get("parent_analysis"):
