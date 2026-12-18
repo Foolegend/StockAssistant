@@ -66,18 +66,12 @@
           "builder": "@angular/build:extract-i18n"
         },
         "test": {
-          "builder": "@angular/build:karma",
+          "builder": "@angular/build:unit-test",
           "options": {
             "tsConfig": "tsconfig.spec.json",
-            "assets": [
-              {
-                "glob": "**/*",
-                "input": "public"
-              }
-            ],
-            "styles": [
-              "node_modules/@xterm/xterm/css/xterm.css",
-              "src/styles.css"
+            "runner": "vitest",
+            "setupFiles": [
+              "src/test-setup.ts"
             ]
           }
         }
