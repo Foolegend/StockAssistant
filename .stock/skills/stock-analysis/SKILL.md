@@ -5,7 +5,8 @@ description: |
   触发：用户给出股票代码要求分析、问某只股票走势/买卖建议、要求看盘分析。
   示例：「分析下 TSLA PLTR」「600519怎么样」「帮我看看HK00700」。
   不适用于大盘全景/市场情绪与周期评估（用 market-cycle-assessment），
-  不适用于财报/年报/基本面/盈利质量（用 enterprise-statement-analysis）。
+  不适用于财报/年报/基本面/盈利质量（用 enterprise-statement-analysis），
+  不适用于投资理念/风险控制/安全边际/收益预期审视（用 investment-principles）。
 allowed-tools: Read Write Bash WebSearch
 metadata:
   trigger: 当用户提供股票代码要求分析，或问某只股票走势/建议时触发
