@@ -422,6 +422,46 @@ export function extractUnknownErrorFormat(value: unknown): string | undefined {
   return undefined
 }
 
+/** True when the project `.env` owns the model endpoint configuration. */
+function isProjectManagedModelConfig(): boolean {
+  return isEnvTruthy(process.env.STOCK_PROVIDER_MANAGED_BY_HOST)
+}
+
+/** Endpoint shown in config hints, without any embedded credentials. */
+function modelEndpointLabel(): string {
+  const raw = process.env.ANTHROPIC_BASE_URL
+  if (!raw) return '默认模型接口'
+  try {
+    const url = new URL(raw)
+    return `${url.origin}${url.pathname.replace(/\/$/, '')}`
+  } catch {
+    return raw
+  }
+}
+
+function modelConfigHint(): string {
+  return '请检查 stock-server/.env 中的 INVEST_ANTHROPIC_BASE_URL、INVEST_ANTHROPIC_AUTH_TOKEN、INVEST_ANTHROPIC_MODEL，保存后新建会话或重启后端再重试。'
+}
+
+function modelUnavailableMessage(model: string, reason: string): string {
+  return `模型不可用（${model} @ ${modelEndpointLabel()}）：${reason}。${modelConfigHint()}`
+}
+
+function isModelNotFoundError(error: APIError): boolean {
+  if (error.status !== 400 && error.status !== 404 && error.status !== 422) {
+    return false
+  }
+  const message = (error.message ?? '').toLowerCase()
+  return (
+    message.includes('model not found') ||
+    message.includes('model_not_found') ||
+    message.includes('invalid model') ||
+    message.includes('unknown model') ||
+    message.includes('model does not exist') ||
+    message.includes('no such model')
+  )
+}
+
 export function getAssistantMessageFromError(
   error: unknown,
   model: string,
@@ -437,9 +477,40 @@ export function getAssistantMessageFromError(
       error.message.toLowerCase().includes('timeout'))
   ) {
     return createAssistantAPIErrorMessage({
-      content: API_TIMEOUT_ERROR_MESSAGE,
+      content: isProjectManagedModelConfig()
+        ? modelUnavailableMessage(model, '连接超时或服务无响应')
+        : API_TIMEOUT_ERROR_MESSAGE,
       error: 'unknown',
     })
+  }
+
+  // Project-managed endpoints: surface auth/model problems with actionable
+  // configuration hints instead of generic upstream CLI messages.
+  if (isProjectManagedModelConfig() && error instanceof APIError) {
+    if (error.status === 401 || error.status === 403) {
+      return createAssistantAPIErrorMessage({
+        content: `模型服务认证失败（${error.status}，${model} @ ${modelEndpointLabel()}）：${modelConfigHint()}`,
+        error: 'authentication_failed',
+      })
+    }
+    if (error.status === 404 || isModelNotFoundError(error)) {
+      return createAssistantAPIErrorMessage({
+        content: modelUnavailableMessage(
+          model,
+          '接口不支持当前模型或模型不存在',
+        ),
+        error: 'invalid_request',
+      })
+    }
+    if (error.status !== undefined && error.status >= 500) {
+      return createAssistantAPIErrorMessage({
+        content: modelUnavailableMessage(
+          model,
+          `模型服务返回错误（${error.status}）`,
+        ),
+        error: 'unknown',
+      })
+    }
   }
 
   // Check for image size/resize errors (thrown before API call during validation)
@@ -916,7 +987,12 @@ export function getAssistantMessageFromError(
   // Connection errors (non-timeout) — use formatAPIError for detailed messages
   if (error instanceof APIConnectionError) {
     return createAssistantAPIErrorMessage({
-      content: `${API_ERROR_MESSAGE_PREFIX}: ${formatAPIError(error)}`,
+      content: isProjectManagedModelConfig()
+        ? modelUnavailableMessage(
+            model,
+            `无法连接模型服务（${formatAPIError(error)}）`,
+          )
+        : `${API_ERROR_MESSAGE_PREFIX}: ${formatAPIError(error)}`,
       error: 'unknown',
     })
   }

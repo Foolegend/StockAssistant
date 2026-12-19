@@ -811,6 +811,23 @@ function getNonstreamingFallbackTimeoutMs(): number {
 }
 
 /**
+ * Timeout for receiving streaming response headers (connect + first response).
+ * The SDK timeout only wraps this phase, so a short ceiling lets an
+ * unreachable model endpoint fail fast instead of hanging for 10 minutes.
+ * Override with STOCK_STREAM_CONNECT_TIMEOUT_MS.
+ */
+function getStreamingConnectTimeoutMs(): number {
+  const override = parseInt(
+    process.env.STOCK_STREAM_CONNECT_TIMEOUT_MS || '',
+    10,
+  )
+  if (override > 0) return override
+  const apiTimeout = parseInt(process.env.API_TIMEOUT_MS || '', 10)
+  if (apiTimeout > 0) return Math.min(apiTimeout, 20_000)
+  return 20_000
+}
+
+/**
  * Helper generator for non-streaming API requests.
  * Encapsulates the common pattern of creating a withRetry generator,
  * iterating to yield system messages, and returning the final BetaMessage.
@@ -1824,6 +1841,7 @@ async function* queryModel(
             { ...params, stream: true },
             {
               signal,
+              timeout: getStreamingConnectTimeoutMs(),
               ...(clientRequestId && {
                 headers: { [CLIENT_REQUEST_ID_HEADER]: clientRequestId },
               }),

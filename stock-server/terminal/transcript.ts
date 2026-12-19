@@ -293,6 +293,17 @@ export function parseTranscript(jsonl: string, sessionId: string): Transcript {
   let lastTimestampMs: number | null = null;
   let lastStopReason: string | null = null;
   let sawAssistant = false;
+  let interrupted = false;
+
+  /** True for the interruption markers the CLI writes when a turn is aborted. */
+  const isInterruptedMarker = (text: string): boolean => {
+    const trimmed = text.trim();
+    return (
+      trimmed.startsWith('[Request interrupted by user') ||
+      trimmed === 'Interrupted by user' ||
+      trimmed === '[Tool use interrupted]'
+    );
+  };
 
   for (const line of jsonl.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -331,6 +342,7 @@ export function parseTranscript(jsonl: string, sessionId: string): Transcript {
           pendingTools.clear();
           sawAssistant = false;
           lastStopReason = null;
+          interrupted = false;
         }
       } else if (Array.isArray(content)) {
         // Tool results arrive as user records; merge them into their call.
@@ -339,13 +351,24 @@ export function parseTranscript(jsonl: string, sessionId: string): Transcript {
           const item = block as {
             type?: unknown;
             content?: unknown;
+            text?: unknown;
             tool_use_id?: unknown;
             is_error?: unknown;
           };
+          if (item.type === 'text') {
+            if (isInterruptedMarker(String(item.text ?? ''))) {
+              interrupted = true;
+            }
+            continue;
+          }
           if (item.type !== 'tool_result') continue;
+          const output = textBlocks(item.content);
+          if (isInterruptedMarker(output)) {
+            interrupted = true;
+          }
           const entry = pendingTools.get(String(item.tool_use_id ?? ''));
           if (!entry) continue;
-          entry.output = truncate(stripAnsi(textBlocks(item.content)));
+          entry.output = truncate(stripAnsi(output));
           entry.error = item.is_error === true;
         }
       }
@@ -429,9 +452,13 @@ export function parseTranscript(jsonl: string, sessionId: string): Transcript {
     if (timestampMs !== null) lastTimestampMs = timestampMs;
   }
 
-  // The last turn is running while the model is still working on it.
+  // The last turn is running while the model is still working on it. A user
+  // abort can happen before any assistant record is written (e.g. the model
+  // never connects), so the interruption marker must also end the turn.
   const last = turns[turns.length - 1] ?? null;
-  const lastRunning = last ? !sawAssistant || lastStopReason === 'tool_use' : false;
+  const lastRunning = last
+    ? !interrupted && (!sawAssistant || lastStopReason === 'tool_use')
+    : false;
   if (last) {
     last.running = lastRunning;
   }

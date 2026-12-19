@@ -751,7 +751,9 @@ function shouldRetry(error: APIError): boolean {
   }
 
   if (error instanceof APIConnectionError) {
-    return true
+    // A dead/unreachable model endpoint should surface immediately so the user
+    // can fix configuration instead of waiting through long backoffs.
+    return false
   }
 
   if (!error.status) return false
@@ -768,11 +770,11 @@ function shouldRetry(error: APIError): boolean {
     return !isStockAssistantAISubscriber() || isEnterpriseSubscriber()
   }
 
-  // Clear API key cache on 401 and allow retry.
-  // OAuth token handling is done in the main retry loop via handleOAuth401Error.
+  // Clear API key cache on 401; only OAuth subscribers can benefit from a
+  // refresh retry. Static API tokens / custom endpoints fail fast.
   if (error.status === 401) {
     clearApiKeyHelperCache()
-    return true
+    return isStockAssistantAISubscriber()
   }
 
   // Retry on 403 "token revoked" (same refresh logic as 401, see above)
@@ -789,6 +791,11 @@ function shouldRetry(error: APIError): boolean {
 export function getDefaultMaxRetries(): number {
   if (process.env.STOCK_MAX_RETRIES) {
     return parseInt(process.env.STOCK_MAX_RETRIES, 10)
+  }
+  // Project-configured endpoints should report unavailability quickly so the
+  // user can fix the model config instead of waiting through 10 retries.
+  if (isEnvTruthy(process.env.STOCK_PROVIDER_MANAGED_BY_HOST)) {
+    return 2
   }
   return DEFAULT_MAX_RETRIES
 }
