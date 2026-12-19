@@ -18,6 +18,10 @@ BACK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${INVEST_SERVER_PORT:-8015}"
 HOST="${INVEST_SERVER_HOST:-127.0.0.1}"
 BUN_INSTALL_DIR="${BUN_INSTALL:-$HOME/.bun}"
+# 避免旧版安装脚本遗留的临时目录配置把 Bun 装进 /tmp
+case "$BUN_INSTALL_DIR" in
+    /tmp/*|/var/tmp/*) BUN_INSTALL_DIR="$HOME/.bun" ;;
+esac
 
 # --- Bun --------------------------------------------------------------------
 
@@ -40,12 +44,10 @@ resolve_bun() {
 
 # 下载并安装 Bun（无需 root，安装到用户目录）
 #
-# 安装顺序：
-#   1. bun.sh 官方安装脚本（bun.sh 推荐方式）
-#   2. GitHub 官方发布页的 zip 包
-#   3. npmmirror 镜像的 zip 包（国内更快）
+# 直接从 zip 包安装，优先 npmmirror 镜像（国内更快），失败再回退 GitHub。
+# 注意：不要调用 bun.sh 官方安装脚本——它会自动往 ~/.bashrc 追加 PATH 配置。
 install_bun() {
-    local os arch variant pkg tag tmpdir url archive bin_path
+    local os arch variant pkg tag tmpdir url archive bin_path downloaded extract_dir
 
     case "$(uname -s)" in
         Linux)  os="linux" ;;
@@ -87,96 +89,69 @@ install_bun() {
         echo "   ℹ️  目标版本：$tag"
     fi
 
-    # 1) 官方安装脚本
-    if install_bun_official "$tag"; then
-        return 0
-    fi
-    echo "   ↩️  官方安装脚本不可用，改为直接下载 zip 包 ..."
-
-    # 2) / 3) 直接下载 zip 包
     tmpdir="$(mktemp -d)"
     archive="$tmpdir/bun.zip"
 
     local -a urls=(
-        "https://github.com/oven-sh/bun/releases/download/${tag}/${pkg}.zip"
         "https://registry.npmmirror.com/-/binary/bun/${tag}/${pkg}.zip"
+        "https://github.com/oven-sh/bun/releases/download/${tag}/${pkg}.zip"
     )
 
     for url in "${urls[@]}"; do
-        echo "   ⬇️  下载 ${pkg}.zip <- ${url%%/bun-*}..."
+        echo "   ⬇️  下载 ${pkg}.zip <- ${url}"
+        rm -f "$archive"
+        downloaded=0
         if command -v curl >/dev/null 2>&1; then
             if [[ -t 2 ]]; then
-                curl -fL --progress-bar --connect-timeout 15 --max-time 900 -o "$archive" "$url" && break
+                curl -fL --progress-bar --connect-timeout 15 --max-time 180 -o "$archive" "$url" && downloaded=1
             else
-                curl -fL -sS --connect-timeout 15 --max-time 900 -o "$archive" "$url" && break
+                curl -fL -sS --connect-timeout 15 --max-time 180 -o "$archive" "$url" && downloaded=1
             fi
         else
             if [[ -t 2 ]]; then
-                wget --show-progress --timeout=15 -O "$archive" "$url" && break
+                wget --show-progress --timeout=15 -O "$archive" "$url" && downloaded=1
             else
-                wget -nv --timeout=15 -O "$archive" "$url" && break
+                wget -nv --timeout=15 -O "$archive" "$url" && downloaded=1
             fi
         fi
-        rm -f "$archive"
+        if (( downloaded == 0 )) || [[ ! -s "$archive" ]]; then
+            echo "   ↩️  下载失败，尝试下一个源 ..."
+            continue
+        fi
+
+        # 解压
+        extract_dir="$tmpdir/extract"
+        rm -rf "$extract_dir"
+        mkdir -p "$extract_dir"
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -o -q "$archive" -d "$extract_dir" || { echo "   ↩️  解压失败，尝试下一个源 ..."; continue; }
+        elif command -v python3 >/dev/null 2>&1; then
+            python3 -c "import sys,zipfile;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$archive" "$extract_dir" \
+                || { echo "   ↩️  解压失败，尝试下一个源 ..."; continue; }
+        else
+            echo "缺少 unzip / python3，无法解压 Bun" >&2
+            rm -rf "$tmpdir"
+            return 1
+        fi
+
+        bin_path="$(find "$extract_dir" -type f -name bun 2>/dev/null | head -n1)"
+        if [[ -z "$bin_path" ]]; then
+            echo "   ↩️  解压后未找到 bun 可执行文件，尝试下一个源 ..."
+            continue
+        fi
+
+        mkdir -p "$BUN_INSTALL_DIR/bin"
+        cp -f "$bin_path" "$BUN_INSTALL_DIR/bin/bun"
+        chmod +x "$BUN_INSTALL_DIR/bin/bun"
+        if "$BUN_INSTALL_DIR/bin/bun" --version >/dev/null 2>&1; then
+            rm -rf "$tmpdir"
+            return 0
+        fi
+        echo "   ↩️  安装后的 Bun 无法执行，尝试下一个源 ..."
     done
 
-    if [[ ! -s "$archive" ]]; then
-        echo "Bun 下载失败，请手动安装：https://bun.sh" >&2
-        rm -rf "$tmpdir"
-        return 1
-    fi
-
-    # 解压
-    if command -v unzip >/dev/null 2>&1; then
-        unzip -o -q "$archive" -d "$tmpdir" || { rm -rf "$tmpdir"; return 1; }
-    elif command -v python3 >/dev/null 2>&1; then
-        python3 -c "import sys,zipfile;zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$archive" "$tmpdir" \
-            || { rm -rf "$tmpdir"; return 1; }
-    else
-        echo "缺少 unzip / python3，无法解压 Bun" >&2
-        rm -rf "$tmpdir"
-        return 1
-    fi
-
-    bin_path="$(find "$tmpdir" -type f -name bun 2>/dev/null | head -n1)"
-    if [[ -z "$bin_path" ]]; then
-        echo "解压后未找到 bun 可执行文件" >&2
-        rm -rf "$tmpdir"
-        return 1
-    fi
-
-    mkdir -p "$BUN_INSTALL_DIR/bin"
-    cp -f "$bin_path" "$BUN_INSTALL_DIR/bin/bun"
-    chmod +x "$BUN_INSTALL_DIR/bin/bun"
     rm -rf "$tmpdir"
-
-    "$BUN_INSTALL_DIR/bin/bun" --version >/dev/null 2>&1 || {
-        echo "安装后的 Bun 无法执行" >&2
-        return 1
-    }
-    return 0
-}
-
-# bun.sh 官方安装脚本：自动处理架构 / CPU 指令集差异
-install_bun_official() {
-    local tag="$1" tmpdir script
-    tmpdir="$(mktemp -d)"
-    script="$tmpdir/install.sh"
-
-    echo "   ⬇️  获取官方安装脚本 https://bun.sh/install ..."
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --max-time 60 -o "$script" https://bun.sh/install || { rm -rf "$tmpdir"; return 1; }
-    else
-        wget -q --timeout=60 -O "$script" https://bun.sh/install || { rm -rf "$tmpdir"; return 1; }
-    fi
-
-    echo "   ⬇️  运行官方安装脚本（安装到 $BUN_INSTALL_DIR）..."
-    if BUN_INSTALL="$BUN_INSTALL_DIR" bash "$script" "$tag" >/dev/null; then
-        rm -rf "$tmpdir"
-        [[ -x "$BUN_INSTALL_DIR/bin/bun" ]] && return 0
-        return 1
-    fi
-    rm -rf "$tmpdir"
+    echo "Bun 下载失败，请手动安装：https://bun.sh" >&2
     return 1
 }
 
