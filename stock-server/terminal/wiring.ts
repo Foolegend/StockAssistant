@@ -67,6 +67,9 @@ export function buildTerminalLaunch(
     // the CLI silently loads zero commands and zero agents.
     STOCK_USE_NATIVE_FILE_SEARCH: '1',
   };
+  // Background shell/agent tasks are part of the normal workflow in the web
+  // UI; a stale parent-shell variable must not silently disable them.
+  delete env.STOCK_DISABLE_BACKGROUND_TASKS;
 
   // Put the repo venv first so skill scripts run with the Python environment
   // that has the data/document dependencies installed.

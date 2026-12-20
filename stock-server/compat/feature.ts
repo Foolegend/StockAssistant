@@ -10,12 +10,18 @@
  *   - CC_FEATURES="A,B,C"
  *   - CC_FEATURE_A=1 for each individual flag
  *
- * All flags default to false, matching an external build.
+ * A small set of features whose implementations are fully present in this
+ * snapshot are enabled by default. Any other flag defaults to false, matching
+ * an external build. Explicit CC_FEATURE_<NAME>=0 disables a default.
  */
 
-const enabled = new Set<string>();
+const DEFAULT_ENABLED = ['MONITOR_TOOL', 'WORKFLOW_SCRIPTS'] as const;
+
+const enabled = new Set<string>(DEFAULT_ENABLED);
+let loaded = false;
 
 function loadEnabled(): void {
+  loaded = true;
   const list = process.env.CC_FEATURES;
   if (list) {
     for (const raw of list.split(',')) {
@@ -25,15 +31,19 @@ function loadEnabled(): void {
   }
   for (const [key, value] of Object.entries(process.env)) {
     if (!key.startsWith('CC_FEATURE_') || value === undefined) continue;
-    if (value === '' || value === '0' || value.toLowerCase() === 'false') continue;
-    enabled.add(key.slice('CC_FEATURE_'.length).toUpperCase());
+    const name = key.slice('CC_FEATURE_'.length).toUpperCase();
+    if (value === '' || value === '0' || value.toLowerCase() === 'false') {
+      enabled.delete(name);
+      continue;
+    }
+    enabled.add(name);
   }
 }
 
 loadEnabled();
 
 export function feature(name: string): boolean {
-  if (enabled.size === 0) loadEnabled();
+  if (!loaded) loadEnabled();
   return enabled.has(name);
 }
 

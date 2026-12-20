@@ -226,12 +226,42 @@ python -m venv .venv
 
 ## ⏰ 定时任务
 
-侧栏底部「定时任务」可创建每日任务：填写名称、每日运行时间（本机时区 `HH:MM`）和执行提示词即可。启用后，后端调度器会在每天该时间自动以 headless 模式（`--print --output-format json`）运行一次 CLI，把分析结果保存为一条新的会话（标题形如 `任务名称 · MM-DD`），可在左侧栏打开查看完整过程与结论，也可以在任务面板中「立即运行」或查看最近一次错误。
+顶部横栏「定时任务」可创建每日任务：填写名称、每日运行时间（本机时区 `HH:MM`）和执行提示词即可。启用后，后端调度器会在每天该时间自动以 headless 模式（`--print --output-format json`）运行一次 CLI，把分析结果保存为一条新的会话（标题形如 `任务名称 · MM-DD`），可在左侧栏打开查看完整过程与结论，也可以在任务面板中「立即运行」或查看最近一次错误。
 
 - 任务与运行记录保存在同一 SQLite 数据库（`scheduled_tasks` / `scheduled_task_runs` 表）。
 - 后端未运行期间错过的任务，会在下次启动后补跑一次。
 - 自动任务运行时会提示模型不要使用 `AskUserQuestion` 等待交互；单次运行默认超时 30 分钟，可用 `INVEST_TASK_TIMEOUT_MS` 调整。
 - 自动任务使用当前长期偏好，并沿用 `.stock` 中的技能、命令、Agent 与 MCP 配置。
+
+## 🧭 工作流（Workflows）
+
+`.stock/workflows/<name>.js`（也支持 `.mjs` / `.cjs` / `.ts`）可以定义多 Agent 工作流。脚本默认导出一个 async 函数，接收上下文对象：
+
+```js
+export const meta = { description: '并行分析一只股票' };
+
+export default async function workflow(ctx) {
+  ctx.log(`分析 ${ctx.args}`);
+  const [technical, fundamental] = await ctx.parallel([
+    () => ctx.agent({ prompt: `分析 ${ctx.args} 的技术面` }),
+    () => ctx.agent({
+      prompt: `分析 ${ctx.args} 的基本面`,
+      subagent_type: 'investment-analyst',
+    }),
+  ]);
+  return `## 技术面\n${technical}\n\n## 基本面\n${fundamental}`;
+}
+```
+
+上下文 API：
+
+- `ctx.args` / `ctx.argv`：原始参数与拆分后的参数数组
+- `ctx.agent(options)`：通过现有子 Agent 引擎运行一个 Agent，返回最终文本；`options` 支持 `prompt`、`description`、`agentType`/`subagent_type`、`model`、`maxTurns`、`schema`（结构化输出）、`allowedTools`
+- `ctx.parallel(tasks, concurrency?)`：并发执行一组 thunk，按顺序返回结果
+- `ctx.log(message)`：追加到工作流输出日志
+- `ctx.signal`：停止工作流时触发的 AbortSignal
+
+每个工作流会自动注册为 `local_workflow` 后台任务，可在「后台任务」面板查看各 Agent 状态、跳过/重试/停止；也可以直接在对话中调用 `Workflow({ name, args })`，或用 `/workflows` 查看列表、`/<name> 参数` 通过斜杠命令触发。仓库内置示例：`.stock/workflows/stock-quick-report.js`。
 
 ## 📁 目录结构
 
@@ -258,5 +288,6 @@ python -m venv .venv
 - `.stock` 中的技能脚本使用仓库根目录的 `.venv`（终端会把 `.venv` 加入 CLI 子进程 `PATH`）；MCP server（`quant_tools_server.py`）为纯标准库实现。
 - 分析引擎需要一个兼容 Anthropic Messages API 的端点；模型是否输出 `thinking` 取决于模型本身。
 - 长期偏好在会话创建（CLI 启动）时注入系统提示词；修改偏好后，已运行的会话需新建会话才会应用。
+- 后台任务（后台 Bash、后台 Agent、Dream 等）、`Monitor` 流式监控与简化版 `Workflow` 工作流默认启用；后端启动 CLI 时会忽略外部 `STOCK_DISABLE_BACKGROUND_TASKS` 设置。可用 `CC_FEATURE_MONITOR_TOOL=0` / `CC_FEATURE_WORKFLOW_SCRIPTS=0` 单独关闭对应特性。
 - 定时任务由后端进程内的调度器执行，后端需保持运行；任务以 headless 模式运行，不占用常驻终端会话。
 - 原聊天页 `/chat` 的 `/agent/chat/*` 等接口已随 `server/` 删除，页面仅作历史参考；当前仅保留 `/agent/preferences` 用于长期偏好管理。
