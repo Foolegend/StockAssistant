@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
+import { buildWsUrl } from '../shared/server-config';
 
 type TerminalClientMessage =
   | { type: 'input'; data: string }
@@ -134,15 +135,11 @@ export class TerminalComponent
 
     const cols = this.term?.cols ?? 120;
     const rows = this.term?.rows ?? 40;
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // Prefer IPv4: the backend binds 127.0.0.1, while `localhost` may resolve
-    // to ::1 first in some browsers.
-    const host =
-      window.location.hostname === 'localhost'
-        ? '127.0.0.1'
-        : window.location.hostname;
-    const session = encodeURIComponent(this.sessionId);
-    const url = `${protocol}//${host}:8015/terminal/ws?cols=${cols}&rows=${rows}&session=${session}`;
+    const url = buildWsUrl('/terminal/ws', {
+      cols,
+      rows,
+      session: this.sessionId,
+    });
 
     this.setStatus('正在连接终端…', false);
     const socket = new WebSocket(url);

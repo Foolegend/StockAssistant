@@ -16,6 +16,15 @@ import {
   UsageInfo,
 } from '../extensions/capabilities.types';
 import { CapabilitiesDialogComponent } from '../extensions/capabilities-dialog.component';
+import {
+  apiFetch,
+  clearServerConfig,
+  ensureServerAuth,
+  getApiBaseUrl,
+  getServerConfig,
+  isLocalPage,
+  setServerConfig,
+} from '../shared/server-config';
 import { TerminalComponent } from '../terminal/terminal.component';
 import { TranscriptComponent } from '../transcript/transcript.component';
 
@@ -197,7 +206,6 @@ export class StockChatComponent implements OnDestroy {
     '分析一只股票时，应该先看哪些指标？',
     '帮我比较两家公司的商业模式',
   ];
-  readonly apiBaseUrl = 'http://127.0.0.1:8015';
   readonly copyStates: Record<string, 'idle' | 'copied' | 'failed'> = {};
   readonly preferenceCategories: PreferenceCategory[] = [
     { id: 'market', label: '市场' },
@@ -211,6 +219,16 @@ export class StockChatComponent implements OnDestroy {
   currentConversation: ChatConversation;
   /** Sidebar tab: regular conversations vs scheduled-task run results. */
   sidebarTab: 'conversations' | 'scheduled' = 'conversations';
+  /** Mobile drawer state for the sidebar. */
+  sidebarOpen = false;
+
+  /** Server address / pairing dialog state. */
+  connectionOpen = false;
+  connectionUrl = '';
+  connectionToken = '';
+  connectionError: string | null = null;
+  connectionUrls: string[] = [];
+  connectionListenHost: string | null = null;
   activeSessionId: string | null = null;
   /** True shows the raw PTY terminal instead of the structured transcript. */
   showRawTerminal = false;
@@ -284,15 +302,118 @@ export class StockChatComponent implements OnDestroy {
 
   constructor(private cdr: ChangeDetectorRef) {
     this.currentConversation = this.createConversation();
-    void this.loadTerminalSessions();
+    void this.initialize();
     this.sessionPoll = setInterval(() => {
       void this.refreshTerminalSessions();
       if (this.scheduledTasksOpen) void this.loadScheduledTasks(true);
     }, 15000);
   }
 
+  private async initialize(): Promise<void> {
+    const ready = await ensureServerAuth();
+    if (!ready) {
+      void this.openConnection();
+    }
+    await this.loadTerminalSessions();
+    this.cdr.markForCheck();
+  }
+
   ngOnDestroy(): void {
     if (this.sessionPoll) clearInterval(this.sessionPoll);
+  }
+
+  toggleSidebar(): void {
+    this.sidebarOpen = !this.sidebarOpen;
+    this.cdr.markForCheck();
+  }
+
+  closeSidebar(): void {
+    if (!this.sidebarOpen) return;
+    this.sidebarOpen = false;
+    this.cdr.markForCheck();
+  }
+
+  closeConnection(): void {
+    this.connectionOpen = false;
+    this.connectionError = null;
+    this.cdr.markForCheck();
+  }
+
+  async openConnection(): Promise<void> {
+    const config = getServerConfig();
+    this.connectionUrl = config.baseUrl;
+    this.connectionToken = config.token;
+    this.connectionError = null;
+    this.connectionUrls = [];
+    this.connectionListenHost = null;
+    this.connectionOpen = true;
+    this.cdr.markForCheck();
+    // The loopback-only endpoint reveals the local token and LAN addresses for
+    // easy pairing on the desktop browser.
+    try {
+      const response = await apiFetch(`${config.baseUrl}/auth/token`);
+      if (response.ok) {
+        const body = (await response.json()) as {
+          token?: unknown;
+          urls?: unknown;
+          listen_host?: unknown;
+        };
+        if (typeof body.token === 'string' && body.token.trim()) {
+          this.connectionToken = body.token.trim();
+          if (isLocalPage()) {
+            setServerConfig(config.baseUrl, body.token.trim());
+          }
+        }
+        if (Array.isArray(body.urls)) {
+          this.connectionUrls = body.urls.filter(
+            (item): item is string => typeof item === 'string',
+          );
+        }
+        if (typeof body.listen_host === 'string') {
+          this.connectionListenHost = body.listen_host;
+        }
+      }
+    } catch {
+      // Remote/mobile page or backend offline: the user enters values manually.
+    }
+    this.cdr.markForCheck();
+  }
+
+  useConnectionUrl(url: string): void {
+    this.connectionUrl = url;
+    this.cdr.markForCheck();
+  }
+
+  saveConnection(): void {
+    const url = this.connectionUrl.trim();
+    const token = this.connectionToken.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      this.connectionError = '服务器地址需以 http:// 或 https:// 开头';
+      this.cdr.markForCheck();
+      return;
+    }
+    if (!token) {
+      this.connectionError = '请填写配对令牌';
+      this.cdr.markForCheck();
+      return;
+    }
+    setServerConfig(url, token);
+    window.location.reload();
+  }
+
+  resetConnection(): void {
+    clearServerConfig();
+    window.location.reload();
+  }
+
+  async copyConnectionText(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.connectionError = null;
+    } catch {
+      this.connectionError = '复制失败，请手动选择复制';
+    }
+    this.cdr.markForCheck();
   }
 
   /** Switches between the structured transcript and the raw PTY terminal. */
@@ -387,6 +508,10 @@ export class StockChatComponent implements OnDestroy {
     return null;
   }
 
+  get apiBaseUrl(): string {
+    return getApiBaseUrl();
+  }
+
   get capabilityCount(): number {
     if (!this.catalog) {
       return 0;
@@ -417,6 +542,7 @@ export class StockChatComponent implements OnDestroy {
   newChat(): void {
     if (this.sessionsLoading) return;
     this.sidebarTab = 'conversations';
+    this.sidebarOpen = false;
     void this.createTerminalSession();
   }
 
@@ -455,8 +581,13 @@ export class StockChatComponent implements OnDestroy {
   }
 
   private async fetchTerminalSessions(): Promise<TerminalSessionSummary[]> {
-    const response = await fetch(`${this.apiBaseUrl}/sessions`);
+    const response = await apiFetch(`${this.apiBaseUrl}/sessions`);
     if (!response.ok) {
+      if (response.status === 401) {
+        this.connectionOpen = true;
+        this.connectionError = '后端需要配对令牌，请填写服务器地址和令牌';
+        if (!this.connectionUrl) this.connectionUrl = this.apiBaseUrl;
+      }
       throw new Error(await this.readError(response));
     }
     const body = (await response.json()) as {
@@ -514,7 +645,7 @@ export class StockChatComponent implements OnDestroy {
     if (this.sessionsLoading) return;
     this.sessionsLoading = true;
     try {
-      const response = await fetch(`${this.apiBaseUrl}/sessions`, {
+      const response = await apiFetch(`${this.apiBaseUrl}/sessions`, {
         method: 'POST',
       });
       if (!response.ok) {
@@ -606,7 +737,7 @@ export class StockChatComponent implements OnDestroy {
 
     this.renameSaving = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/sessions/${encodeURIComponent(threadId)}`,
         {
           method: 'PATCH',
@@ -645,6 +776,7 @@ export class StockChatComponent implements OnDestroy {
   private selectSession(conversation: ChatConversation): void {
     this.currentConversation = conversation;
     this.activeSessionId = conversation.threadId;
+    this.sidebarOpen = false;
     this.userQuestion = '';
     this.apiError = null;
     this.agentStatus = '';
@@ -656,7 +788,7 @@ export class StockChatComponent implements OnDestroy {
   ): Promise<void> {
     const id = conversation.threadId;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/sessions/${encodeURIComponent(id)}`,
         { method: 'DELETE' },
       );
@@ -692,7 +824,7 @@ export class StockChatComponent implements OnDestroy {
     if (!targets.length) return;
     try {
       for (const item of targets) {
-        const response = await fetch(
+        const response = await apiFetch(
           `${this.apiBaseUrl}/sessions/${encodeURIComponent(item.threadId)}`,
           { method: 'DELETE' },
         );
@@ -811,7 +943,7 @@ export class StockChatComponent implements OnDestroy {
     this.apiError = null;
     this.cdr.markForCheck();
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/sessions/${encodeURIComponent(conversation.threadId)}/output`,
       );
       if (!response.ok) {
@@ -875,7 +1007,7 @@ export class StockChatComponent implements OnDestroy {
     this.apiError = null;
     this.cdr.markForCheck();
     try {
-      const response = await fetch(`${this.apiBaseUrl}/sessions/export`);
+      const response = await apiFetch(`${this.apiBaseUrl}/sessions/export`);
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
@@ -910,7 +1042,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.preferencesLoading = true;
     try {
-      const response = await fetch(`${this.apiBaseUrl}/agent/preferences`, {
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/preferences`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content, category: this.preferenceCategory }),
@@ -959,7 +1091,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.preferencesLoading = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/preferences/${preference.id}`,
         { method: 'DELETE' },
       );
@@ -1003,7 +1135,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.scheduledTasksLoading = true;
     try {
-      const response = await fetch(`${this.apiBaseUrl}/agent/scheduled-tasks`, {
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/scheduled-tasks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1041,7 +1173,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.scheduledTasksLoading = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/scheduled-tasks/${task.id}/run`,
         { method: 'POST' },
       );
@@ -1065,7 +1197,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.scheduledTasksLoading = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/scheduled-tasks/${task.id}`,
         { method: 'DELETE' },
       );
@@ -1280,7 +1412,7 @@ export class StockChatComponent implements OnDestroy {
     this.cdr.detectChanges();
     const request = (async () => {
       try {
-        const response = await fetch(`${this.apiBaseUrl}/catalog`);
+        const response = await apiFetch(`${this.apiBaseUrl}/catalog`);
         if (!response.ok) {
           throw new Error(await this.readError(response));
         }
@@ -1511,7 +1643,7 @@ export class StockChatComponent implements OnDestroy {
     this.saveConversation(this.currentConversation);
 
     try {
-      const response = await fetch(`${this.apiBaseUrl}/agent/chat/stream`, {
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/chat/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1562,7 +1694,7 @@ export class StockChatComponent implements OnDestroy {
     this.agentStatus = '正在请求停止；当前工具步骤结束后将停止后续分析';
     this.cdr.detectChanges();
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/chat/runs/${encodeURIComponent(runId)}/cancel`,
         { method: 'POST' },
       );
@@ -1922,7 +2054,7 @@ export class StockChatComponent implements OnDestroy {
   /** Merge the server's conversation list into the local one. */
   private async syncFromServer(): Promise<void> {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/threads?limit=${this.maxListedConversations}`,
       );
       if (!response.ok) {
@@ -1988,7 +2120,7 @@ export class StockChatComponent implements OnDestroy {
     this.conversationLoading = true;
     this.cdr.detectChanges();
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/threads/${encodeURIComponent(conversation.threadId)}/messages`,
       );
       if (response.status === 404) {
@@ -2111,7 +2243,7 @@ export class StockChatComponent implements OnDestroy {
    */
   private async releaseThreadOnServer(threadId: string): Promise<void> {
     try {
-      await fetch(`${this.apiBaseUrl}/agent/threads/${encodeURIComponent(threadId)}`, {
+      await apiFetch(`${this.apiBaseUrl}/agent/threads/${encodeURIComponent(threadId)}`, {
         method: 'DELETE',
       });
     } catch {
@@ -2129,7 +2261,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.scheduledTasksLoading = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/scheduled-tasks/${taskId}`,
         {
           method: 'PATCH',
@@ -2164,7 +2296,7 @@ export class StockChatComponent implements OnDestroy {
       this.scheduledTasksLoading = true;
     }
     try {
-      const response = await fetch(`${this.apiBaseUrl}/agent/scheduled-tasks`);
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/scheduled-tasks`);
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
@@ -2194,7 +2326,7 @@ export class StockChatComponent implements OnDestroy {
   private async loadPreferences(): Promise<void> {
     this.preferencesLoading = true;
     try {
-      const response = await fetch(`${this.apiBaseUrl}/agent/preferences`);
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/preferences`);
       if (!response.ok) {
         throw new Error(await this.readError(response));
       }
@@ -2230,7 +2362,7 @@ export class StockChatComponent implements OnDestroy {
     }
     this.preferencesLoading = true;
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.apiBaseUrl}/agent/preferences/${preferenceId}`,
         {
           method: 'PATCH',

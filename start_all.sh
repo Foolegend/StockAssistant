@@ -11,8 +11,15 @@ fi
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/network-mode.sh
+source "$ROOT/scripts/network-mode.sh"
+resolve_access_mode
 SERVER_PORT=8015
 SERVER_PID=""
+PROBE_HOST="$ACCESS_BACKEND_HOST"
+if [[ "$PROBE_HOST" == "0.0.0.0" || "$PROBE_HOST" == "::" ]]; then
+    PROBE_HOST="127.0.0.1"
+fi
 
 cleanup() {
     if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
@@ -28,11 +35,11 @@ echo "▶️  启动后端..."
 "$ROOT/stock-server/start_server.sh" &
 SERVER_PID=$!
 
-echo "⏳ 等待后端监听 127.0.0.1:$SERVER_PORT ..."
+echo "⏳ 等待后端监听 $PROBE_HOST:$SERVER_PORT ..."
 # 首次运行可能需要自动安装 Bun + 安装依赖，放宽等待时间到 5 分钟
 WAIT_SECONDS=300
 for i in $(seq 1 "$WAIT_SECONDS"); do
-    if (exec 3<>"/dev/tcp/127.0.0.1/$SERVER_PORT") 2>/dev/null; then
+    if (exec 3<>"/dev/tcp/$PROBE_HOST/$SERVER_PORT") 2>/dev/null; then
         echo "✅ 后端已就绪"
         break
     fi
@@ -48,10 +55,11 @@ for i in $(seq 1 "$WAIT_SECONDS"); do
     sleep 1
 done
 
-if ! (exec 3<>"/dev/tcp/127.0.0.1/$SERVER_PORT") 2>/dev/null; then
+if ! (exec 3<>"/dev/tcp/$PROBE_HOST/$SERVER_PORT") 2>/dev/null; then
     echo "❌ 等待后端启动超时（${WAIT_SECONDS}s）" >&2
     exit 1
 fi
 
+echo "🌐 当前访问方式：$ACCESS_MODE"
 echo "▶️  启动前端..."
 "$ROOT/stock-ui/start_ui.sh"

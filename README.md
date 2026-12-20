@@ -151,11 +151,12 @@ Linux / macOS：
 bash ./start_all.sh
 ```
 
-脚本先启动后端并等待 `127.0.0.1:8015` 就绪，再启动前端。
+启动时会提示选择访问方式（仅电脑本机 / 仅手机局域网 / 两者都可访问，默认两者都可访问），然后启动后端并等待就绪，再启动前端。也可以设置 `INVEST_CONNECTION_MODE=local|lan|both` 跳过菜单。
 
-- 前端：`http://localhost:4200`（默认进入终端页）
+- 前端：`http://localhost:4200`（默认进入终端页；手机访问方式下脚本会打印局域网地址）
 - 终端页：`http://localhost:4200/terminal`
 - 后端健康检查：`http://127.0.0.1:8015/health`
+- 手机/PWA 访问说明见「手机访问 / PWA」章节
 
 首次进入终端时，CLI 会显示主题选择和安全提示；按提示操作即可。
 
@@ -201,8 +202,10 @@ Copy-Item stock-server\.env.example stock-server\.env
 | `INVEST_ANTHROPIC_MODEL` | 默认模型 |
 | `INVEST_ANTHROPIC_DEFAULT_SONNET_MODEL` 等 | 模型映射 |
 | `INVEST_STOCK_PROVIDER_MANAGED_BY_HOST=1` | 忽略全局 CLI 的模型路由配置 |
-| `INVEST_TERMINAL_HOST` / `INVEST_TERMINAL_PORT` | 终端服务监听地址与端口（默认 `127.0.0.1:8015`） |
+| `INVEST_TERMINAL_HOST` / `INVEST_TERMINAL_PORT` | 终端服务监听地址与端口（默认 `127.0.0.1:8015`；手机访问时设为 `0.0.0.0`） |
 | `INVEST_TERMINAL_DB` | 终端会话 SQLite 路径（默认 `stock-server/data/terminal-sessions.db`） |
+| `INVEST_TERMINAL_TOKEN` | 配对令牌；未设置时自动生成并保存到 `stock-server/data/terminal-token.txt` |
+| `INVEST_TERMINAL_TOKEN_FILE` | 配对令牌文件路径（默认 `stock-server/data/terminal-token.txt`） |
 | `INVEST_SPEECH_MODEL` | 离线语音模型目录（默认 `stock-server/models/sense-voice-zh-en-ja-ko-yue-2024-07-17`，相对路径基于仓库根目录） |
 | `INVEST_SPEECH_LANGUAGE` | SenseVoice 识别语言，默认 `auto`（可选 `zh`、`en` 等） |
 
@@ -215,6 +218,44 @@ python -m venv .venv
 ```
 
 终端启动 CLI 时会把 `.venv` 放在子进程 `PATH` 最前面，技能脚本里的 `python` 会使用它。
+
+## 📱 手机访问 / PWA
+
+前端已支持移动端响应式布局、侧栏抽屉、服务器连接配置和 PWA manifest；后端可以直接托管构建后的前端（`stock-ui/dist/stock-ui/browser`）。
+
+**步骤（同一局域网）**
+
+1. 构建前端（生产模式）：
+
+   ```bash
+   cd stock-ui && npm run build
+   ```
+
+2. 启动后端或一键启动脚本（会提示选择访问方式）：
+
+   ```bash
+   cd ..
+   bash stock-server/start_server.sh
+   # 或者一键启动前后端：bash start_all.sh
+   ```
+
+   启动菜单支持：
+   - `1` 仅电脑本机访问（`127.0.0.1`，最安全）
+   - `2` 仅手机/局域网访问（绑定当前局域网 IP）
+   - `3` 电脑和手机都可访问（`0.0.0.0`，默认）
+
+   非交互场景可用环境变量跳过菜单：`INVEST_CONNECTION_MODE=local|lan|both`（也兼容旧的 `INVEST_TERMINAL_HOST=0.0.0.0`）。
+
+3. 手机浏览器打开 `http://电脑IP:8015`（Windows/macOS/Linux 具体 IP 用手机与电脑同 Wi-Fi 互通即可；若同时启动了前端开发服务器，也可访问 `http://电脑IP:4200`）。
+   - 电脑本机浏览器会自动读取配对令牌，无需手动配置。
+   - 手机首次打开会弹出「服务器连接」：点击顶部「连接」，填入电脑局域网地址和配对令牌。
+   - 配对令牌保存在 `stock-server/data/terminal-token.txt`，或在电脑浏览器顶部「连接」中查看/复制；也可用环境变量 `INVEST_TERMINAL_TOKEN` 固定。
+   - 连接成功后可在浏览器菜单选择「添加到主屏幕 / 安装应用」。完整 PWA 安装（Service Worker）在非 localhost 环境需要 HTTPS；局域网 HTTP 可正常作为网页使用，远程访问建议走 Tailscale/VPN 或 HTTPS 反向代理。
+
+**安全说明**
+
+- 除 `/health` 和本机可访问的 `/auth/token` 外，所有 HTTP、SSE、WebSocket 接口都需要配对令牌（`Authorization: Bearer <token>`、`X-Auth-Token` 或 `?token=`）。
+- 不要把 `INVEST_TERMINAL_HOST=0.0.0.0` 直接暴露到公网；CLI 使用 `--dangerously-skip-permissions`，只应在可信局域网或 VPN 内使用。
 
 ## 🎤 离线语音输入
 

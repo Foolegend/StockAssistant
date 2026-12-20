@@ -9,7 +9,10 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 
 $ROOT = $PSScriptRoot
 $InitialLocation = (Get-Location).Path
-$ServerHost = "127.0.0.1"
+. (Join-Path $ROOT "scripts\network-mode.ps1")
+Resolve-AccessMode
+$ServerHost = $script:AccessBackendHost
+$ProbeHost = if ($ServerHost -in @('0.0.0.0', '::')) { '127.0.0.1' } else { $ServerHost }
 $ServerPort = 8015
 # 首次运行可能需要自动安装 Bun + 安装依赖，放宽等待时间到 5 分钟
 $WaitSeconds = 300
@@ -66,13 +69,13 @@ try {
         -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$serverScript`"") `
         -NoNewWindow -PassThru
 
-    Write-Host "⏳ 等待后端监听 ${ServerHost}:$ServerPort ..." -ForegroundColor Gray
+    Write-Host "⏳ 等待后端监听 ${ProbeHost}:$ServerPort ..." -ForegroundColor Gray
     $ready = $false
     for ($i = 0; $i -lt $WaitSeconds; $i++) {
         if ($serverProc.HasExited) {
             throw "后端启动失败（退出码 $($serverProc.ExitCode)），请查看上方日志"
         }
-        if (Test-PortOpen $ServerHost $ServerPort) {
+        if (Test-PortOpen $ProbeHost $ServerPort) {
             $ready = $true
             break
         }
@@ -86,6 +89,7 @@ try {
     }
     Write-Host "✅ 后端已就绪" -ForegroundColor Green
 
+    Write-Host "🌐 当前访问方式：$($script:AccessMode)" -ForegroundColor Cyan
     Write-Host "▶️  启动前端..." -ForegroundColor Cyan
     & (Join-Path $ROOT "stock-ui\start_ui.ps1")
 }

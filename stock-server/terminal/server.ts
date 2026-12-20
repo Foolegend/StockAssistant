@@ -38,8 +38,16 @@
  *   server -> client: session buffer replay + raw ANSI output
  */
 
-import { statSync } from 'node:fs';
-import { basename, extname, join, resolve, sep } from 'node:path';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { networkInterfaces } from 'node:os';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { loadStockExtensions } from '../lib/catalog';
 import { PreferenceStore, type Preference } from './preferences';
@@ -82,6 +90,159 @@ const dbPath =
   process.env.INVEST_TERMINAL_DB ??
   process.env.STOCK_CHECKPOINT_DB ??
   join(stockRoot, 'data', 'terminal-sessions.db');
+
+const STATIC_ROOT = join(repoRoot, 'stock-ui', 'dist', 'stock-ui', 'browser');
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const tokenFile =
+  process.env.INVEST_TERMINAL_TOKEN_FILE ??
+  join(stockRoot, 'data', 'terminal-token.txt');
+
+function loadOrCreateAuthToken(): string {
+  const envToken = (process.env.INVEST_TERMINAL_TOKEN ?? '').trim();
+  if (envToken) return envToken;
+  try {
+    const existing = readFileSync(tokenFile, 'utf8').trim();
+    if (existing) return existing;
+  } catch {
+    // Generate a new token below.
+  }
+  const token = randomBytes(24).toString('hex');
+  try {
+    mkdirSync(dirname(tokenFile), { recursive: true });
+    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+  } catch (error) {
+    console.warn('failed to persist pairing token:', error);
+  }
+  return token;
+}
+
+const authToken = loadOrCreateAuthToken();
+
+function requestAddress(server: unknown, request: Request): string | null {
+  try {
+    const candidate = server as {
+      requestIP?: (request: Request) => { address?: string } | null;
+    };
+    return candidate.requestIP?.(request)?.address ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackAddress(address: string | null): boolean {
+  if (!address) return false;
+  const normalized = address.replace(/^::ffff:/i, '');
+  return (
+    normalized === '::1' ||
+    normalized === '127.0.0.1' ||
+    normalized === 'localhost' ||
+    normalized.startsWith('127.')
+  );
+}
+
+function safeTokenEqual(presented: string, expected: string): boolean {
+  const left = Buffer.from(presented);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+function extractRequestToken(request: Request, url: URL): string | null {
+  const authorization = request.headers.get('authorization');
+  if (authorization?.toLowerCase().startsWith('bearer ')) {
+    return authorization.slice(7).trim() || null;
+  }
+  const headerToken = request.headers.get('x-auth-token');
+  if (headerToken?.trim()) return headerToken.trim();
+  const queryToken = url.searchParams.get('token');
+  if (queryToken?.trim()) return queryToken.trim();
+  return null;
+}
+
+function isAuthorizedRequest(
+  request: Request,
+  url: URL,
+  server: unknown,
+): boolean {
+  void server;
+  const token = extractRequestToken(request, url);
+  return Boolean(token && safeTokenEqual(token, authToken));
+}
+
+function lanUrls(): string[] {
+  const urls = new Set<string>();
+  const interfaces = networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    for (const entry of entries ?? []) {
+      if (entry.family === 'IPv4' && !entry.internal) {
+        urls.add(`http://${entry.address}:${port}`);
+      }
+    }
+  }
+  return [...urls];
+}
+
+function staticResponse(pathname: string): Response | null {
+  if (!existsSync(STATIC_ROOT)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    decoded = pathname;
+  }
+  const relativePath = decoded.replace(/^\/+/, '');
+  const candidate = resolve(STATIC_ROOT, relativePath);
+  if (
+    candidate !== STATIC_ROOT &&
+    !candidate.startsWith(STATIC_ROOT + sep)
+  ) {
+    return null;
+  }
+  if (relativePath && existsSync(candidate) && statSync(candidate).isFile()) {
+    const type =
+      STATIC_MIME_TYPES[extname(candidate).toLowerCase()] ??
+      'application/octet-stream';
+    const cacheControl = relativePath.startsWith('assets/')
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache';
+    return new Response(Bun.file(candidate), {
+      headers: cors({
+        'Content-Type': type,
+        'Cache-Control': cacheControl,
+      }),
+    });
+  }
+  const indexPath = join(STATIC_ROOT, 'index.html');
+  if (existsSync(indexPath)) {
+    return new Response(Bun.file(indexPath), {
+      headers: cors({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      }),
+    });
+  }
+  return null;
+}
 
 interface PseudoTerminal {
   write(data: string): void;
@@ -238,7 +399,7 @@ const REPLAY_GAP_MS = 220;
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Auth-Token',
 };
 
 function cors(extra: Record<string, string> = {}): Record<string, string> {
@@ -812,6 +973,57 @@ const server = Bun.serve<SocketData>({
       return json({ ok: true });
     }
 
+    // Pairing token bootstrap: only reachable from the local machine.
+    if (method === 'GET' && url.pathname === '/auth/token') {
+      const address = requestAddress(srv, request);
+      if (!isLoopbackAddress(address)) {
+        return json({ detail: '配对令牌仅允许从本机获取' }, 403);
+      }
+      return json({
+        token: authToken,
+        urls: lanUrls(),
+        listen_host: host,
+        port,
+      });
+    }
+
+    // The built PWA shell (HTML/JS/CSS/icons/manifest) is public; API data
+    // behind it still requires the pairing token.
+    if (method === 'GET') {
+      const assetExt = extname(url.pathname).toLowerCase();
+      const isApiPath =
+        url.pathname.startsWith('/files/') ||
+        url.pathname.startsWith('/sessions') ||
+        url.pathname.startsWith('/agent/') ||
+        url.pathname.startsWith('/speech/') ||
+        url.pathname === '/catalog' ||
+        url.pathname === '/terminal/ws';
+      const isShellResource =
+        !isApiPath &&
+        (url.pathname === '/' ||
+          url.pathname === '/index.html' ||
+          url.pathname === '/terminal' ||
+          url.pathname === '/chat' ||
+          url.pathname === '/manifest.webmanifest' ||
+          url.pathname === '/sw.js' ||
+          Boolean(STATIC_MIME_TYPES[assetExt]));
+      if (isShellResource) {
+        const staticFile = staticResponse(url.pathname);
+        if (staticFile) return staticFile;
+      }
+    }
+
+    // Every other HTTP/SSE/WebSocket endpoint requires the pairing token.
+    if (!isAuthorizedRequest(request, url, srv)) {
+      return json(
+        {
+          detail:
+            '需要有效的配对令牌（Authorization: Bearer <token> 或 ?token=<token>）',
+        },
+        401,
+      );
+    }
+
     // Generated skill artifacts (charts, spreadsheets) for the web UI.
     if (method === 'GET' && url.pathname.startsWith('/files/')) {
       return artifactResponse(url.pathname.slice('/files/'.length));
@@ -1143,6 +1355,12 @@ const server = Bun.serve<SocketData>({
       return new Response('WebSocket upgrade failed', { status: 400 });
     }
 
+    // Serve the built Angular app (PWA) when `stock-ui/dist` exists.
+    if (method === 'GET') {
+      const staticFile = staticResponse(url.pathname);
+      if (staticFile) return staticFile;
+    }
+
     return new Response(
       'StockAssistant terminal server\nSessions: /sessions\nWebSocket: /terminal/ws\n',
       { headers: { 'Content-Type': 'text/plain; charset=utf-8' } },
@@ -1241,3 +1459,4 @@ console.log(
 console.log(`  repo root : ${repoRoot}`);
 console.log(`  sessions  : http://${server.hostname}:${server.port}/sessions`);
 console.log(`  database  : ${dbPath}`);
+console.log(`  auth token: ${tokenFile} (or INVEST_TERMINAL_TOKEN)`);

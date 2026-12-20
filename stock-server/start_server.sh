@@ -15,8 +15,12 @@ fi
 set -euo pipefail
 
 BACK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$BACK_ROOT/.." && pwd)"
+# shellcheck source=../scripts/network-mode.sh
+source "$REPO_ROOT/scripts/network-mode.sh"
+resolve_access_mode
 PORT="${INVEST_SERVER_PORT:-8015}"
-HOST="${INVEST_SERVER_HOST:-127.0.0.1}"
+HOST="$ACCESS_BACKEND_HOST"
 BUN_INSTALL_DIR="${BUN_INSTALL:-$HOME/.bun}"
 # 避免旧版安装脚本遗留的临时目录配置把 Bun 装进 /tmp
 case "$BUN_INSTALL_DIR" in
@@ -184,7 +188,21 @@ fi
 
 export INVEST_SERVER_PORT="$PORT"
 export INVEST_SERVER_HOST="$HOST"
+export INVEST_TERMINAL_HOST="$HOST"
 
 cd "$BACK_ROOT"
-echo "▶️  StockAssistant 后端启动中：http://$HOST:$PORT"
+case "$ACCESS_MODE" in
+    local)
+        echo "▶️  StockAssistant 后端启动中（仅电脑本机）：http://127.0.0.1:$PORT"
+        ;;
+    lan)
+        echo "▶️  StockAssistant 后端启动中（仅手机/局域网）：http://$HOST:$PORT"
+        ;;
+    *)
+        echo "▶️  StockAssistant 后端启动中（电脑和手机均可访问）：http://127.0.0.1:$PORT"
+        if [[ -n "${ACCESS_LAN_IP:-}" ]]; then
+            echo "   手机/局域网地址：http://$ACCESS_LAN_IP:$PORT"
+        fi
+        ;;
+esac
 exec "$BUN_EXE" run terminal/server.ts

@@ -19,9 +19,14 @@ import {
   SlashSuggestion,
 } from '../extensions/capabilities.types';
 import { MarkdownPipe } from '../shared/markdown.pipe';
+import {
+  apiFetch,
+  buildWsUrl,
+  getApiBaseUrl,
+  withAuthQuery,
+} from '../shared/server-config';
 import { VoiceRecorder } from '../shared/voice-recorder';
 
-const API_BASE = 'http://127.0.0.1:8015';
 /** Recordings are cut off automatically at this length. */
 const MAX_VOICE_SECONDS = 60;
 
@@ -915,7 +920,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     if (this.catalogRequest) return this.catalogRequest;
     const request = (async () => {
       try {
-        const response = await fetch(`${API_BASE}/catalog`);
+        const response = await apiFetch('/catalog');
         if (!response.ok) return;
         const payload = (await response.json()) as CapabilityCatalog;
         this.catalog = payload;
@@ -991,7 +996,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   /** Checks whether the local transcription backend is ready. */
   async ensureSpeechStatus(): Promise<void> {
     try {
-      const response = await fetch(`${API_BASE}/speech/status`);
+      const response = await apiFetch('/speech/status');
       if (!response.ok) return;
       const payload = (await response.json()) as SpeechStatusPayload;
       this.applySpeechStatus(payload);
@@ -1100,7 +1105,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
       }
       let response: Response;
       try {
-        response = await fetch(`${API_BASE}/speech/transcribe`, {
+        response = await apiFetch('/speech/transcribe', {
           method: 'POST',
           headers: { 'Content-Type': 'audio/wav' },
           body: recording.wav,
@@ -1205,7 +1210,9 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     if (!id) return;
 
     const source = new EventSource(
-      `${API_BASE}/sessions/${encodeURIComponent(id)}/transcript/stream`,
+      withAuthQuery(
+        `${getApiBaseUrl()}/sessions/${encodeURIComponent(id)}/transcript/stream`,
+      ),
     );
     this.source = source;
 
@@ -1278,16 +1285,14 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     }
     this.closeSocket();
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host =
-      window.location.hostname === 'localhost'
-        ? '127.0.0.1'
-        : window.location.hostname;
     // `echo=0` keeps the server from replaying the whole terminal buffer.
     const socket = new WebSocket(
-      `${protocol}//${host}:8015/terminal/ws?session=${encodeURIComponent(
-        id,
-      )}&cols=120&rows=40&echo=0`,
+      buildWsUrl('/terminal/ws', {
+        session: id,
+        cols: 120,
+        rows: 40,
+        echo: '0',
+      }),
     );
     this.socket = socket;
     this.socketSessionId = id;

@@ -9,8 +9,11 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $BackRoot = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+$RepoRoot = Split-Path -Parent $BackRoot
+. (Join-Path $RepoRoot 'scripts\network-mode.ps1')
+Resolve-AccessMode
 $Port = if ($env:INVEST_SERVER_PORT) { [int]$env:INVEST_SERVER_PORT } else { 8015 }
-$ServerHost = if ($env:INVEST_SERVER_HOST) { $env:INVEST_SERVER_HOST } else { '127.0.0.1' }
+$ServerHost = $script:AccessBackendHost
 
 function Resolve-BunExe {
     if ($env:INVESTAI_BUN -and (Test-Path $env:INVESTAI_BUN)) { return $env:INVESTAI_BUN }
@@ -69,10 +72,24 @@ if ($existing) {
 
 $env:INVEST_SERVER_PORT = "$Port"
 $env:INVEST_SERVER_HOST = $ServerHost
+$env:INVEST_TERMINAL_HOST = $ServerHost
 
 Push-Location $BackRoot
 try {
-    Write-Host "▶️  StockAssistant 后端启动中：http://$ServerHost`:$Port" -ForegroundColor Cyan
+    switch ($script:AccessMode) {
+        'local' {
+            Write-Host "▶️  StockAssistant 后端启动中（仅电脑本机）：http://127.0.0.1`:$Port" -ForegroundColor Cyan
+        }
+        'lan' {
+            Write-Host "▶️  StockAssistant 后端启动中（仅手机/局域网）：http://$ServerHost`:$Port" -ForegroundColor Cyan
+        }
+        default {
+            Write-Host "▶️  StockAssistant 后端启动中（电脑和手机均可访问）：http://127.0.0.1`:$Port" -ForegroundColor Cyan
+            if ($script:AccessLanIp) {
+                Write-Host "   手机/局域网地址：http://$($script:AccessLanIp):$Port" -ForegroundColor Cyan
+            }
+        }
+    }
     & $bun run terminal/server.ts
     exit $LASTEXITCODE
 }

@@ -3,6 +3,10 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 
 # 1. 进入前端项目根目录
 $FRONT_ROOT = $PSScriptRoot
+$REPO_ROOT = Split-Path -Parent $FRONT_ROOT
+. (Join-Path $REPO_ROOT 'scripts\network-mode.ps1')
+Resolve-AccessMode
+$UiHost = $script:AccessUiHost
 Set-Location $FRONT_ROOT
 
 # 2. 检查运行环境（Node.js 环境在 2.1 中按需准备）
@@ -338,9 +342,22 @@ if ($proc) {
 # 4. 启动 Angular 开发服务器
 Write-Host "--------------------------------------------------" -ForegroundColor Cyan
 Write-Host "🚀 正在启动 StockAssistant 前端界面..." -ForegroundColor Cyan
-Write-Host "访问地址: http://localhost:4200" -ForegroundColor Yellow
+switch ($script:AccessMode) {
+    'local' {
+        Write-Host "访问地址（仅电脑本机）: http://127.0.0.1:4200" -ForegroundColor Yellow
+    }
+    'lan' {
+        Write-Host "访问地址（仅手机/局域网）: http://$UiHost`:4200" -ForegroundColor Yellow
+    }
+    default {
+        Write-Host "访问地址（电脑）: http://localhost:4200" -ForegroundColor Yellow
+        if ($script:AccessLanIp) {
+            Write-Host "访问地址（手机）: http://$($script:AccessLanIp):4200" -ForegroundColor Yellow
+        }
+    }
+}
 Write-Host "--------------------------------------------------" -ForegroundColor Cyan
 
 # 使用 npx 确保调用本地安装的 ng 命令
 $npxCmd = if ($script:NpxCmd) { $script:NpxCmd } else { 'npx' }
-& $npxCmd ng serve --host 0.0.0.0 --port 4200
+& $npxCmd ng serve --host $UiHost --port 4200

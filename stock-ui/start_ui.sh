@@ -18,6 +18,11 @@ STOCK_NODE_HOME="${STOCK_NODE_HOME:-$HOME/.local/share/stockassistant-node}"
 
 # 1. 进入前端项目根目录
 FRONT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$FRONT_ROOT/.." && pwd)"
+# shellcheck source=../scripts/network-mode.sh
+source "$REPO_ROOT/scripts/network-mode.sh"
+resolve_access_mode
+UI_HOST="$ACCESS_UI_HOST"
 cd "$FRONT_ROOT"
 
 # --- Node.js 版本 ----------------------------------------------------------
@@ -299,7 +304,20 @@ free_port "$PORT"
 # 5. 启动 Angular 开发服务器
 echo "--------------------------------------------------"
 echo "🚀 正在启动 StockAssistant 前端界面..."
-echo "访问地址: http://localhost:$PORT"
+case "$ACCESS_MODE" in
+    local)
+        echo "访问地址（仅电脑本机）: http://127.0.0.1:$PORT"
+        ;;
+    lan)
+        echo "访问地址（仅手机/局域网）: http://$UI_HOST:$PORT"
+        ;;
+    *)
+        echo "访问地址（电脑）: http://localhost:$PORT"
+        if [[ -n "${ACCESS_LAN_IP:-}" ]]; then
+            echo "访问地址（手机）: http://$ACCESS_LAN_IP:$PORT"
+        fi
+        ;;
+esac
 echo "--------------------------------------------------"
 
-exec npx ng serve --host 0.0.0.0 --port "$PORT"
+exec npx ng serve --host "$UI_HOST" --port "$PORT"

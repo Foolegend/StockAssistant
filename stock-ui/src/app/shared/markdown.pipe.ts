@@ -1,9 +1,7 @@
 import { Pipe, PipeTransform } from '@angular/core';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-
-/** Backend port that serves session data and generated artifacts. */
-const API_PORT = 8015;
+import { getApiBaseUrl, withAuthQuery } from './server-config';
 
 /**
  * Extracts the repo-relative artifact path from a Markdown link target.
@@ -29,21 +27,13 @@ function artifactRelativePath(raw: string): string | null {
   return /^out\//.test(value) ? value : null;
 }
 
-function backendOrigin(): string {
-  if (typeof window === 'undefined') return `http://127.0.0.1:${API_PORT}`;
-  const hostname =
-    window.location.hostname === 'localhost'
-      ? '127.0.0.1'
-      : window.location.hostname;
-  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
-  return `${protocol}//${hostname}:${API_PORT}`;
-}
-
 function artifactUrl(raw: string): string | null {
   const relative = artifactRelativePath(raw);
   // `marked` already percent-encodes link targets; browsers also encode raw
   // characters in an attribute URL, so the path can be used as-is.
-  return relative ? `${backendOrigin()}/files/${relative}` : null;
+  return relative
+    ? withAuthQuery(`${getApiBaseUrl()}/files/${relative}`)
+    : null;
 }
 
 /** Rewrites `out/...` image sources and links to the artifact endpoint. */

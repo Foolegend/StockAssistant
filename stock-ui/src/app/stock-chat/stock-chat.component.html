@@ -1,5 +1,11 @@
 <div class="workspace">
-  <aside class="sidebar" aria-label="会话导航">
+  <div
+    class="sidebar-backdrop"
+    [class.open]="sidebarOpen"
+    (click)="closeSidebar()"
+    aria-hidden="true"
+  ></div>
+  <aside class="sidebar" [class.open]="sidebarOpen" aria-label="会话导航">
     <a class="brand" href="/" aria-label="StockAssistant 首页">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 32 32" fill="none">
@@ -161,6 +167,15 @@
 
   <main class="main-panel">
     <header class="topbar">
+      <button
+        class="mobile-menu-button"
+        type="button"
+        (click)="toggleSidebar()"
+        aria-label="打开会话列表"
+        title="会话列表"
+        >
+        ☰
+      </button>
       <div class="workspace-title">
         <span class="mobile-brand-mark" aria-hidden="true">S</span>
         <div>
@@ -169,6 +184,16 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button
+          class="topbar-menu-button"
+          type="button"
+          (click)="openConnection()"
+          title="配置服务器地址与配对令牌"
+          aria-label="配置服务器连接"
+          >
+          <span class="topbar-menu-button-icon" aria-hidden="true">⇄</span>
+          连接
+        </button>
         <button
           class="topbar-menu-button"
           type="button"
@@ -521,6 +546,113 @@
                 还没有定时任务。填写任务名称、每日时间和提示词即可创建，例如每天 09:15 监控自选股。
               </p>
             }
+          </div>
+        </div>
+      }
+
+      @if (connectionOpen) {
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="服务器连接"
+          (click)="closeConnection()"
+          >
+          <div class="modal connection-modal" (click)="$event.stopPropagation()">
+            <header class="modal-header">
+              <div>
+                <h2>服务器连接</h2>
+                <p>手机与电脑在同一局域网时，填写电脑后端地址和配对令牌即可连接；电脑浏览器会自动获取本机令牌。</p>
+              </div>
+              <button
+                class="modal-close"
+                type="button"
+                (click)="closeConnection()"
+                aria-label="关闭"
+                >
+                ✕
+              </button>
+            </header>
+            @if (connectionError) {
+              <div class="modal-error" role="alert">{{ connectionError }}</div>
+            }
+            <div class="connection-form">
+              <label>
+                服务器地址
+                <input
+                  type="url"
+                  [(ngModel)]="connectionUrl"
+                  placeholder="http://192.168.1.10:8015"
+                  autocomplete="off"
+                  />
+              </label>
+              <label>
+                配对令牌
+                <input
+                  type="text"
+                  [(ngModel)]="connectionToken"
+                  placeholder="粘贴终端令牌"
+                  autocomplete="off"
+                  />
+              </label>
+            </div>
+            @if (connectionUrls.length) {
+              <div class="connection-hint">
+                <p>可用局域网地址：</p>
+                @for (url of connectionUrls; track url) {
+                  <button
+                    type="button"
+                    class="connection-url"
+                    (click)="useConnectionUrl(url)"
+                    >
+                    {{ url }}
+                  </button>
+                }
+              </div>
+            } @else if (
+              connectionListenHost &&
+              connectionListenHost !== '0.0.0.0' &&
+              connectionListenHost !== '::'
+            ) {
+              <p class="modal-hint">
+                后端当前监听 {{ connectionListenHost }}，手机无法访问；请设置
+                <code>INVEST_TERMINAL_HOST=0.0.0.0</code> 后重启后端。
+              </p>
+            }
+            @if (connectionToken) {
+              <p class="modal-hint">
+                当前令牌：
+                <code class="connection-token">{{ connectionToken }}</code>
+                <button
+                  type="button"
+                  class="connection-copy"
+                  (click)="copyConnectionText(connectionToken)"
+                  >
+                  复制
+                </button>
+              </p>
+            }
+            <p class="modal-hint">
+              手机访问步骤：用 <code>INVEST_TERMINAL_HOST=0.0.0.0</code> 启动后端并在
+              <code>stock-ui</code> 执行构建；手机浏览器打开局域网地址
+              <code>http://电脑IP:8015</code>，再到「连接」中填入上方令牌。
+            </p>
+            <div class="connection-actions">
+              <button
+                type="button"
+                class="preference-add"
+                (click)="saveConnection()"
+                >
+                保存并重连
+              </button>
+              <button
+                type="button"
+                class="connection-reset"
+                (click)="resetConnection()"
+                >
+                恢复默认
+              </button>
+            </div>
           </div>
         </div>
       }
