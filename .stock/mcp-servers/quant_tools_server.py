@@ -15,6 +15,7 @@ Exposed tools:
   - technical_indicators  MA/MACD/RSI/Bollinger/ATR/returns/volatility
   - position_plan         position sizing from equity, entry, stop
   - valuation_snapshot    PE/PB/PEG/yields/Graham number
+  - portfolio_metrics     returns/volatility/Sharpe/Sortino/drawdown/VaR metrics
 
 All tools are pure functions over their arguments: no network, no files.
 """
@@ -634,6 +635,103 @@ def valuation_snapshot(args: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Tool 5: portfolio / risk metrics
+# ---------------------------------------------------------------------------
+
+
+def portfolio_metrics(args: dict[str, Any]) -> dict[str, Any]:
+    curve = _as_series(args, "equity_curve", required=True, minimum=0.0000001)
+    assert curve is not None
+    if len(curve) < 2:
+        raise ToolInputError("'equity_curve' needs at least 2 values")
+
+    risk_free_rate = _as_number(
+        args,
+        "risk_free_rate",
+        required=False,
+        default=0.02,
+        minimum=-1.0,
+        maximum=1.0,
+    )
+    periods_per_year = _as_number(
+        args,
+        "periods_per_year",
+        required=False,
+        default=252,
+        minimum=1,
+        maximum=100000,
+    )
+    assert risk_free_rate is not None and periods_per_year is not None
+    ppy = int(round(periods_per_year))
+    returns = [
+        curve[index] / curve[index - 1] - 1.0
+        for index in range(1, len(curve))
+        if curve[index - 1] > 0
+    ]
+    if not returns:
+        raise ToolInputError("'equity_curve' produced no valid period returns")
+
+    periods = len(returns)
+    years = periods / ppy
+    total_return_pct = (curve[-1] / curve[0] - 1.0) * 100
+    cagr_pct = (
+        ((curve[-1] / curve[0]) ** (1.0 / years) - 1.0) * 100
+        if years > 0
+        else None
+    )
+
+    rf_period = risk_free_rate / ppy
+    mean_return = statistics.fmean(returns)
+    annualized_volatility_pct: float | None = None
+    sharpe_ratio: float | None = None
+    sortino_ratio: float | None = None
+    if len(returns) > 1:
+        stdev = statistics.stdev(returns)
+        annualized_vol = stdev * math.sqrt(ppy)
+        annualized_volatility_pct = annualized_vol * 100
+        if annualized_vol > 0:
+            sharpe_ratio = (mean_return * ppy - risk_free_rate) / annualized_vol
+        downside = [min(0.0, value - rf_period) for value in returns]
+        downside_dev = math.sqrt(
+            sum(value * value for value in downside) / len(downside)
+        ) * math.sqrt(ppy)
+        if downside_dev > 0:
+            sortino_ratio = (mean_return * ppy - risk_free_rate) / downside_dev
+
+    max_drawdown_pct = _max_drawdown_pct(curve) or 0.0
+    calmar_ratio = (
+        cagr_pct / max_drawdown_pct
+        if cagr_pct is not None and max_drawdown_pct > 0
+        else None
+    )
+    sorted_returns = sorted(returns)
+    var_index = max(0, int(math.floor(0.05 * (len(sorted_returns) - 1))))
+
+    notes: list[str] = []
+    if len(returns) < 20:
+        notes.append("fewer than 20 periods: annualized statistics are noisy")
+
+    return {
+        "periods": periods,
+        "periods_per_year": ppy,
+        "total_return_pct": _round(total_return_pct, 2),
+        "cagr_pct": _round(cagr_pct, 2),
+        "annualized_volatility_pct": _round(annualized_volatility_pct, 2),
+        "sharpe_ratio": _round(sharpe_ratio, 2),
+        "sortino_ratio": _round(sortino_ratio, 2),
+        "max_drawdown_pct": _round(max_drawdown_pct, 2),
+        "calmar_ratio": _round(calmar_ratio, 2),
+        "best_period_return_pct": _round(max(returns) * 100, 2),
+        "worst_period_return_pct": _round(min(returns) * 100, 2),
+        "positive_periods_pct": _round(
+            sum(1 for value in returns if value > 0) / periods * 100, 2
+        ),
+        "var_95_period_return_pct": _round(sorted_returns[var_index] * 100, 2),
+        "notes": notes,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Tool registry
 # ---------------------------------------------------------------------------
 
@@ -769,6 +867,32 @@ TOOLS: list[dict[str, Any]] = [
         },
         ["price"],
         valuation_snapshot,
+    ),
+    _tool(
+        "portfolio_metrics",
+        "Compute portfolio/risk metrics (组合风险指标) from a periodic equity curve: "
+        "total return, CAGR, annualized volatility, Sharpe, Sortino, max drawdown, "
+        "Calmar, best/worst period return, positive-period ratio and VaR95. "
+        "Deterministic arithmetic only; the caller supplies the equity curve.",
+        {
+            "equity_curve": {
+                "type": "array",
+                "items": {"type": "number"},
+                "description": "Portfolio values at each period, oldest first (e.g. daily equity values).",
+            },
+            "risk_free_rate": {
+                "type": "number",
+                "default": 0.02,
+                "description": "Annual risk-free rate as a decimal (default 0.02 for 2%).",
+            },
+            "periods_per_year": {
+                "type": "integer",
+                "default": 252,
+                "description": "Periods per year for annualization (252 daily, 52 weekly, 12 monthly).",
+            },
+        },
+        ["equity_curve"],
+        portfolio_metrics,
     ),
 ]
 

@@ -7,7 +7,7 @@ when_to_use: 当用户希望一次获得某只股票的行情、技术面和结�
 allowed-tools: Read Write Bash WebSearch
 agent: investment-analyst
 skills: [stock-analysis]
-mcp_server_ids: [quant-tools]
+mcp_server_ids: [quant-tools, market-data]
 user-invocable: true
 enabled: true
 ---

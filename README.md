@@ -91,7 +91,9 @@ WebSocket 必须带 `session=<id>`；未知或已删除的会话会以关闭码 
 - `.stock/agents/**/*.md`：Agent 定义；正文注入系统提示。
 - `.stock/skills/**/SKILL.md`：技能定义；技能清单写入系统提示，模型按需用 `Read` 打开对应 `SKILL.md`。
 - `.stock/commands/**/*.md`：斜杠命令定义；命令清单写入系统提示。
-- `.stock/mcp-configs/mcp-servers.json`：MCP server 注册；通过 `--strict-mcp-config` 注入。
+- `.stock/mcp-configs/mcp-servers.json`：MCP server 注册；通过 `--strict-mcp-config` 注入。内置两个本地 MCP：
+  - `quant-tools`：纯本地确定性计算（代码标准化、技术指标、仓位/止损、估值、组合风险指标），不联网
+  - `market-data`：复用现有技能脚本的行情与技术指标（`get_stock_data`）及 A 股市场全景快照（`get_market_brief`），需要联网
 - `.stock/hooks/hooks.json`：Hook 定义；通过 `--settings` 注入。
 
 技能与命令文件使用 YAML frontmatter：
@@ -331,7 +333,7 @@ export default async function workflow(ctx) {
 - 一个服务端会话对应一个 CLI 进程；关闭页面只断开连接，会话保留，可从左侧栏重新进入。
 - 会话元数据与终端输出持久化到 SQLite；重启后端后会话仍在侧栏。CLI 进程本身不会跨重启存活，重新进入时会重建进程，并在 CLI 会话文件存在时用 `--resume` 恢复上下文。
 - `.stock` 的斜杠命令不会注册为 CLI 原生命令；技能通过系统提示 + 按需读取 `SKILL.md` 生效。
-- `.stock` 中的技能脚本使用仓库根目录的 `.venv`（终端会把 `.venv` 加入 CLI 子进程 `PATH`）；MCP server（`quant_tools_server.py`）为纯标准库实现。
+- `.stock` 中的技能脚本使用仓库根目录的 `.venv`（终端会把 `.venv` 加入 CLI 子进程 `PATH`）；`quant_tools_server.py` 为纯标准库实现，`market_data_server.py` 复用技能脚本的行情依赖并需要联网。
 - 分析引擎需要一个兼容 Anthropic Messages API 的端点；模型是否输出 `thinking` 取决于模型本身。
 - 长期偏好在会话创建（CLI 启动）时注入系统提示词；修改偏好后，已运行的会话需新建会话才会应用。
 - 后台任务（后台 Bash、后台 Agent、Dream 等）、`Monitor` 流式监控与简化版 `Workflow` 工作流默认启用；后端启动 CLI 时会忽略外部 `STOCK_DISABLE_BACKGROUND_TASKS` 设置。可用 `CC_FEATURE_MONITOR_TOOL=0` / `CC_FEATURE_WORKFLOW_SCRIPTS=0` 单独关闭对应特性。

@@ -8,7 +8,17 @@
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8"
       },
-      "description": "本地量化计算：股票代码标准化、技术指标（MA/MACD/RSI/BOLL/ATR）、仓位与止损测算、估值比率（PE/PB/PEG）。纯本地计算，不联网、不获取行情。"
+      "description": "本地量化计算：股票代码标准化、技术指标（MA/MACD/RSI/BOLL/ATR）、仓位与止损测算、估值比率（PE/PB/PEG）、组合风险指标（夏普/索提诺/最大回撤/Calmar/VaR）。纯本地计算，不联网、不获取行情。"
+    },
+    "market-data": {
+      "command": "python",
+      "args": [".stock/mcp-servers/market_data_server.py"],
+      "cwd": ".",
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "description": "本地投研数据：个股实时行情、K线、技术指标与趋势评分（A股/港股/美股，可选新闻）；A股市场全景快照（指数/涨跌家数/板块/北向资金/全球市场/汇率/新闻）。复用现有技能脚本，需要联网。"
     }
   }
 }
