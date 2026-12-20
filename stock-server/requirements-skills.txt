@@ -19,7 +19,7 @@ requests==2.33.1
 # 图表绘制（index-trend-chart：指数走势面积图 PNG）
 matplotlib
 
-# 文档处理技能（pdf / docx / docx-cn / pptx / xlsx / doc-handler）
+# 文档处理技能（pdf / docx / pptx / xlsx）
 beautifulsoup4==4.14.3
 lxml==6.1.0
 openpyxl==3.1.5
