@@ -16,22 +16,47 @@
     </button>
 
     <div class="sidebar-section">
-      <p class="sidebar-label">最近研究</p>
-      <nav class="conversation-list" aria-label="最近研究">
-        @for (conversation of conversations; track conversation.threadId) {
+      <div class="sidebar-tabs" role="tablist" aria-label="会话分类">
+        <button
+          class="sidebar-tab"
+          type="button"
+          role="tab"
+          [class.active]="sidebarTab === 'conversations'"
+          [attr.aria-selected]="sidebarTab === 'conversations'"
+          (click)="selectSidebarTab('conversations')"
+          >
+          普通对话
+          <span class="sidebar-tab-count">{{ regularConversations.length }}</span>
+        </button>
+        <button
+          class="sidebar-tab"
+          type="button"
+          role="tab"
+          [class.active]="sidebarTab === 'scheduled'"
+          [attr.aria-selected]="sidebarTab === 'scheduled'"
+          (click)="selectSidebarTab('scheduled')"
+          >
+          定时任务
+          <span class="sidebar-tab-count">{{ scheduledConversations.length }}</span>
+        </button>
+      </div>
+      <nav class="conversation-list" [attr.aria-label]="sidebarTab === 'scheduled' ? '定时任务' : '最近研究'">
+        @for (conversation of visibleConversations; track conversation.threadId) {
           <div
             class="conversation-item"
             [class.selected]="conversation.threadId === currentConversation.threadId"
             [class.dragging]="draggedThreadId === conversation.threadId"
             [class.drag-over]="dragOverThreadId === conversation.threadId"
-            draggable="true"
+            [attr.draggable]="conversation.scheduled ? 'false' : 'true'"
             (dragstart)="onDragStart(conversation, $event)"
             (dragover)="onDragOver($event, conversation)"
             (dragleave)="onDragLeave(conversation)"
             (drop)="onDrop($event, conversation)"
             (dragend)="onDragEnd()"
             >
-            <span class="conversation-drag" title="拖动调整顺序" aria-hidden="true">⠿</span>
+            @if (!conversation.scheduled) {
+              <span class="conversation-drag" title="拖动调整顺序" aria-hidden="true">⠿</span>
+            }
             @if (renamingThreadId === conversation.threadId) {
               <input
                 #renameInput
@@ -54,7 +79,7 @@
                 (dblclick)="startRename(conversation, $event)"
                 [title]="conversation.title + '（双击重命名）'"
                 >
-                <span class="conversation-glyph" aria-hidden="true">◌</span>
+                <span class="conversation-glyph" aria-hidden="true">{{ conversation.scheduled ? '⏱' : '◌' }}</span>
                 <span class="conversation-title">{{ conversation.title }}</span>
               </button>
               <button
@@ -93,13 +118,17 @@
             </button>
           </div>
         }
-        @if (!conversations.length) {
+        @if (!visibleConversations.length) {
           <p class="empty-history">
-            你的分析记录会保存在这里
+            {{
+              sidebarTab === 'scheduled'
+                ? '定时任务的运行结果会显示在这里'
+                : '你的分析记录会保存在这里'
+            }}
           </p>
         }
       </nav>
-      @if (conversations.length) {
+      @if (sidebarTab === 'conversations' && regularConversations.length) {
         <div class="sidebar-actions">
           <button
             class="export-all-button"

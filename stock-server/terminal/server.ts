@@ -369,7 +369,7 @@ function transcriptEventStream(sessionId: string): Response {
   });
 }
 
-function summary(session: Session) {
+function summary(session: Session, scheduled?: boolean) {
   return {
     id: session.id,
     title: session.title,
@@ -377,13 +377,15 @@ function summary(session: Session) {
     updated_at: session.updatedAt,
     alive: session.alive && Boolean(session.proc),
     started: session.started,
+    scheduled: scheduled ?? taskStore.isScheduledSession(session.id),
   };
 }
 
 function listSessions() {
+  const scheduledIds = taskStore.scheduledSessionIds();
   return [...sessions.values()]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .map(summary);
+    .map(session => summary(session, scheduledIds.has(session.id)));
 }
 
 function scheduleSave(session: Session): void {

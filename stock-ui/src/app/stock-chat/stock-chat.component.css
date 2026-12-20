@@ -91,6 +91,54 @@ app-stock-chat {
   margin-top: 31px;
 }
 
+.sidebar-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: 0 4px 10px;
+  padding: 3px;
+  border: 1px solid rgba(221, 233, 250, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.sidebar-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 27px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 5px;
+  color: #9fb0c5;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sidebar-tab:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-tab.active {
+  color: #fff;
+  background: rgba(215, 229, 248, 0.16);
+  font-weight: 600;
+}
+
+.sidebar-tab-count {
+  color: #8fa3ba;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar-tab.active .sidebar-tab-count {
+  color: #b9d1f6;
+}
+
 .sidebar-label {
   margin: 0 9px 10px;
   color: #92a2b7;

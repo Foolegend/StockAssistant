@@ -331,6 +331,23 @@ export class ScheduledTaskStore {
     return rows.map(toRun);
   }
 
+  /** Session IDs produced by scheduled task runs. */
+  scheduledSessionIds(): Set<string> {
+    const rows = this.db
+      .query('SELECT DISTINCT session_id FROM scheduled_task_runs')
+      .all() as Array<{ session_id: string }>;
+    return new Set(rows.map(row => row.session_id));
+  }
+
+  isScheduledSession(sessionId: string): boolean {
+    const row = this.db
+      .query(
+        'SELECT 1 AS found FROM scheduled_task_runs WHERE session_id = ? LIMIT 1',
+      )
+      .get(sessionId) as { found?: number } | null;
+    return Boolean(row?.found);
+  }
+
   /** Marks runs abandoned by a previous process as failed. */
   recoverInterrupted(): void {
     const finishedAt = new Date().toISOString();

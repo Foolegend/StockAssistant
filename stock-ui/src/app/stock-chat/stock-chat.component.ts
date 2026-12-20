@@ -79,6 +79,8 @@ interface ChatConversation {
   messages: ChatMessage[];
   /** True when the messages live only on the server and load on demand. */
   remote?: boolean;
+  /** True when this session was created by a scheduled task run. */
+  scheduled?: boolean;
 }
 
 interface TerminalSessionSummary {
@@ -87,6 +89,7 @@ interface TerminalSessionSummary {
   created_at: string;
   updated_at: string;
   alive: boolean;
+  scheduled?: boolean;
 }
 
 interface StreamEvent {
@@ -206,6 +209,8 @@ export class StockChatComponent implements OnDestroy {
 
   conversations: ChatConversation[] = [];
   currentConversation: ChatConversation;
+  /** Sidebar tab: regular conversations vs scheduled-task run results. */
+  sidebarTab: 'conversations' | 'scheduled' = 'conversations';
   activeSessionId: string | null = null;
   /** True shows the raw PTY terminal instead of the structured transcript. */
   showRawTerminal = false;
@@ -390,8 +395,28 @@ export class StockChatComponent implements OnDestroy {
     return counts.commands + counts.skills + counts.agents + counts.mcp_servers;
   }
 
+  get regularConversations(): ChatConversation[] {
+    return this.conversations.filter((item) => !item.scheduled);
+  }
+
+  get scheduledConversations(): ChatConversation[] {
+    return this.conversations.filter((item) => item.scheduled);
+  }
+
+  get visibleConversations(): ChatConversation[] {
+    return this.sidebarTab === 'scheduled'
+      ? this.scheduledConversations
+      : this.regularConversations;
+  }
+
+  selectSidebarTab(tab: 'conversations' | 'scheduled'): void {
+    this.sidebarTab = tab;
+    this.cdr.markForCheck();
+  }
+
   newChat(): void {
     if (this.sessionsLoading) return;
+    this.sidebarTab = 'conversations';
     void this.createTerminalSession();
   }
 
@@ -416,7 +441,17 @@ export class StockChatComponent implements OnDestroy {
       updatedAt: Date.parse(session.updated_at) || Date.now(),
       messages: [],
       remote: true,
+      scheduled: Boolean(session.scheduled),
     };
+  }
+
+  private selectFallbackConversation(): ChatConversation | undefined {
+    const visible = this.visibleConversations;
+    if (visible.length) return visible[0];
+    if (this.sidebarTab === 'scheduled') {
+      this.sidebarTab = 'conversations';
+    }
+    return this.regularConversations[0] ?? this.conversations[0];
   }
 
   private async fetchTerminalSessions(): Promise<TerminalSessionSummary[]> {
@@ -441,11 +476,14 @@ export class StockChatComponent implements OnDestroy {
       : undefined;
     if (active) {
       this.currentConversation = active;
-    } else if (this.conversations.length) {
-      this.selectSession(this.conversations[0]);
     } else {
-      this.activeSessionId = null;
-      this.currentConversation = this.createConversation();
+      const fallback = this.selectFallbackConversation();
+      if (fallback) {
+        this.selectSession(fallback);
+      } else {
+        this.activeSessionId = null;
+        this.currentConversation = this.createConversation();
+      }
     }
     this.cdr.markForCheck();
   }
@@ -638,8 +676,9 @@ export class StockChatComponent implements OnDestroy {
     if (this.activeSessionId === id) {
       this.activeSessionId = null;
       this.currentConversation = this.createConversation();
-      if (this.conversations.length) {
-        this.selectSession(this.conversations[0]);
+      const fallback = this.selectFallbackConversation();
+      if (fallback) {
+        this.selectSession(fallback);
       } else {
         await this.createTerminalSession();
       }
@@ -649,13 +688,17 @@ export class StockChatComponent implements OnDestroy {
   }
 
   private async clearTerminalSessions(): Promise<void> {
-    if (!this.conversations.length) return;
+    const targets = this.regularConversations;
+    if (!targets.length) return;
     try {
-      const response = await fetch(`${this.apiBaseUrl}/sessions`, {
-        method: 'DELETE',
-      });
-      if (!response.ok) {
-        throw new Error(await this.readError(response));
+      for (const item of targets) {
+        const response = await fetch(
+          `${this.apiBaseUrl}/sessions/${encodeURIComponent(item.threadId)}`,
+          { method: 'DELETE' },
+        );
+        if (!response.ok && response.status !== 404) {
+          throw new Error(await this.readError(response));
+        }
       }
     } catch (error) {
       this.apiError =
@@ -663,16 +706,30 @@ export class StockChatComponent implements OnDestroy {
       this.cdr.markForCheck();
       return;
     }
-    this.conversations = [];
-    this.activeSessionId = null;
-    this.currentConversation = this.createConversation();
+    const removed = new Set(targets.map((item) => item.threadId));
+    this.conversations = this.conversations.filter(
+      (item) => !removed.has(item.threadId),
+    );
+    if (this.activeSessionId && removed.has(this.activeSessionId)) {
+      this.activeSessionId = null;
+      this.currentConversation = this.createConversation();
+      const fallback = this.selectFallbackConversation();
+      if (fallback) {
+        this.selectSession(fallback);
+      } else {
+        await this.createTerminalSession();
+      }
+    }
     this.saveOrder();
-    await this.createTerminalSession();
     this.cdr.markForCheck();
   }
 
   onDragStart(conversation: ChatConversation, event: DragEvent): void {
-    if (this.isLoading) {
+    if (
+      this.isLoading ||
+      conversation.scheduled ||
+      this.sidebarTab !== 'conversations'
+    ) {
       event.preventDefault();
       return;
     }
@@ -735,10 +792,11 @@ export class StockChatComponent implements OnDestroy {
   }
 
   confirmClearAll(): void {
-    if (!this.conversations.length) return;
+    const count = this.regularConversations.length;
+    if (!count) return;
     if (
       !window.confirm(
-        `确定删除全部 ${this.conversations.length} 个终端会话吗？此操作会终止对应 CLI 进程。`,
+        `确定删除全部 ${count} 个普通对话会话吗？此操作会终止对应 CLI 进程。`,
       )
     ) {
       return;
@@ -1070,6 +1128,7 @@ export class StockChatComponent implements OnDestroy {
       return;
     }
     try {
+      this.sidebarTab = 'scheduled';
       const sessions = await this.fetchTerminalSessions();
       this.applySessions(sessions);
       const target = this.conversations.find(
