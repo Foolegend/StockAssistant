@@ -14,12 +14,12 @@ const inputSchema = lazySchema(() =>
     name: z
       .string()
       .describe(
-        'Workflow 名称：.stock/workflows/<name>.js（或 .mjs/.cjs/.ts）的文件名或 meta.name，不含扩展名。',
+        'Workflow 名称：.stock/workflows/<name>.md（推荐）、.yaml/.yml 或 .js/.ts 的文件名或 meta.name，不含扩展名。',
       ),
     args: z
       .string()
       .optional()
-      .describe('传给工作流脚本的参数字符串（ctx.args / ctx.argv）。'),
+      .describe('传给工作流的参数字符串（模板变量 {{args}} 或 ctx.args）。'),
   }),
 )
 type InputSchema = ReturnType<typeof inputSchema>
@@ -35,36 +35,44 @@ const outputSchema = lazySchema(() =>
 type OutputSchema = ReturnType<typeof outputSchema>
 export type Output = z.infer<typeof OutputSchema>
 
-const WORKFLOW_PROMPT = `Run a multi-agent workflow script in the background.
+const WORKFLOW_PROMPT = `Run a multi-agent workflow in the background.
 
-Workflows live in \`.stock/workflows/<name>.js\` (or \`.mjs\`, \`.cjs\`, \`.ts\`). Each script is an ES module whose default export is an async function receiving a context object:
+Workflows live in \`.stock/workflows/\`. The preferred, user-friendly format is Markdown with YAML frontmatter (\`.md\`) or pure YAML (\`.yaml\` / \`.yml\`). Advanced users can also write JS/TS modules (\`.js\` / \`.mjs\` / \`.cjs\` / \`.ts\`).
 
-- \`ctx.args\`: the raw \`args\` string passed to the Workflow tool
-- \`ctx.argv\`: \`ctx.args\` split into shell-like tokens
-- \`ctx.workflowName\` / \`ctx.runId\`: workflow name and task id
-- \`ctx.log(message)\`: append a line to the workflow log
-- \`ctx.agent(options)\`: run a sub-agent and resolve with its final text (or structured object when \`schema\` is provided).
-  \`options\`: \`{ prompt, description?, subagent_type?, model?, maxTurns?, schema?, allowedTools? }\`.
-  \`subagent_type\` may be any configured agent (for example \`investment-analyst\`); it defaults to \`investment-analyst\` when available, otherwise \`general-purpose\`.
-- \`ctx.parallel(tasks, concurrency?)\`: run an array of thunk functions concurrently (optional concurrency limit) and resolve with results in order.
-- \`ctx.signal\`: AbortSignal aborted when the workflow is stopped.
+Declarative format (\`.md\` / YAML):
+- Frontmatter metadata: \`name\`, \`description\`, \`argument-hint\`, \`agent\`, \`model\`, \`max-turns\`, \`allowed-tools\`.
+- Single-agent workflow: the Markdown body is the prompt.
+- Multi-step workflow: declare \`steps\`. Each step has an optional \`id\` (auto \`step1\`, \`step2\`...), a required \`prompt\`, and optional \`description\`, \`agent\`, \`model\`, \`max_turns\`, \`allowed_tools\`, \`schema\`. Use \`parallel: [ ... ]\` to run a group of steps concurrently.
+- With \`steps\`, the Markdown body is the final output template (or set \`output\`).
+- Template variables: \`{{args}}\`, \`{{argv}}\`, \`{{workflowName}}\`, \`{{runId}}\`, and \`{{<step-id>}}\` (also \`{{steps.<step-id>}}\`).
 
-Example script:
+Example Markdown workflow:
 
-\`\`\`js
-export const meta = { description: '并行分析某只股票的技术面和基本面' };
+\`\`\`md
+---
+name: stock-quick-report
+description: 并行分析技术面和基本面
+argument-hint: "<股票代码或名称>"
+agent: investment-analyst
+steps:
+  - parallel:
+      - id: technical
+        description: 技术面分析
+        prompt: "分析 {{args}} 的技术面与趋势"
+      - id: fundamental
+        description: 基本面分析
+        prompt: "分析 {{args}} 的基本面与估值"
+---
+# {{args}} 快速简报
 
-export default async function workflow(ctx) {
-  const [technical, fundamental] = await ctx.parallel([
-    () => ctx.agent({ prompt: \`分析 \${ctx.args} 的技术面\` }),
-    () => ctx.agent({
-      prompt: \`分析 \${ctx.args} 的基本面\`,
-      subagent_type: 'investment-analyst',
-    }),
-  ]);
-  return \`## 技术面\\n\${technical}\\n\\n## 基本面\\n\${fundamental}\`;
-}
+## 技术面
+{{technical}}
+
+## 基本面
+{{fundamental}}
 \`\`\`
+
+JS/TS scripts are also supported: default-export an async function receiving a context with \`ctx.args\`, \`ctx.argv\`, \`ctx.agent()\`, \`ctx.parallel()\`, \`ctx.log()\`, and \`ctx.signal\`.
 
 The tool returns a task id immediately. The workflow keeps running in the background and sends a task notification with the final result when it finishes. Use TaskStop with the task id to stop it.`
 
@@ -95,7 +103,7 @@ export const WorkflowTool = buildTool({
     return 'Workflow'
   },
   async description() {
-    return 'Run a workflow script from .stock/workflows in the background.'
+    return 'Run a declarative (.md/.yaml) or script (.js) workflow from .stock/workflows in the background.'
   },
   async prompt() {
     return WORKFLOW_PROMPT
@@ -117,7 +125,7 @@ export const WorkflowTool = buildTool({
       const suffix =
         available.length > 0
           ? ` 可用工作流：${available.map(item => item.name).join(', ')}`
-          : ' 请在 .stock/workflows/ 下创建 <name>.js（默认导出 async function(ctx)）。'
+          : ' 请在 .stock/workflows/ 下创建 <name>.md（YAML frontmatter + Markdown，推荐）或 <name>.js。'
       return {
         result: false,
         message: `${error instanceof Error ? error.message : String(error)}${suffix}`,

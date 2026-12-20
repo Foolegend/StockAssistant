@@ -2,13 +2,21 @@ import { readdir, readFile } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { getOriginalCwd } from '../../bootstrap/state.js'
 import { getCwd } from '../../utils/cwd.js'
+import { readDeclarativeMeta } from './declarative.js'
 
-const WORKFLOW_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts'])
+const SCRIPT_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts'])
+const MARKDOWN_EXTENSIONS = new Set(['.md'])
+const DECLARATIVE_EXTENSIONS = new Set(['.md', '.yaml', '.yml'])
+const WORKFLOW_EXTENSIONS = new Set([
+  ...SCRIPT_EXTENSIONS,
+  ...DECLARATIVE_EXTENSIONS,
+])
 
 export interface WorkflowMeta {
   name?: string
   description?: string
   argumentHint?: string
+  agent?: string
 }
 
 export interface WorkflowDescriptor {
@@ -40,12 +48,23 @@ function parseMetaBlock(text: string): WorkflowMeta {
     name: readString('name'),
     description: readString('description'),
     argumentHint: readString('argumentHint', 'argument-hint'),
+    agent: readString('agent'),
   }
 }
 
-async function readWorkflowMeta(filePath: string): Promise<WorkflowMeta> {
+async function readWorkflowMeta(
+  filePath: string,
+  ext: string,
+): Promise<WorkflowMeta> {
   try {
-    return parseMetaBlock(await readFile(filePath, 'utf8'))
+    const text = await readFile(filePath, 'utf8')
+    if (MARKDOWN_EXTENSIONS.has(ext)) {
+      return readDeclarativeMeta(text, true)
+    }
+    if (DECLARATIVE_EXTENSIONS.has(ext)) {
+      return readDeclarativeMeta(text, false)
+    }
+    return parseMetaBlock(text)
   } catch {
     return {}
   }
@@ -94,7 +113,7 @@ export async function listWorkflows(
       if (!WORKFLOW_EXTENSIONS.has(ext)) continue
       const filePath = join(dir, entry.name)
       const stem = basename(entry.name, ext)
-      const meta = await readWorkflowMeta(filePath)
+      const meta = await readWorkflowMeta(filePath, ext)
       const name = (meta.name || stem).replace(/\s+/g, '-')
       if (!name || found.has(name)) continue
       found.set(name, {
@@ -136,7 +155,7 @@ export async function resolveWorkflowScript(
       `Workflow "${rawName}" not found in .stock/workflows.` +
         (available.length
           ? ` Available workflows: ${available.join(', ')}`
-          : ' No workflow scripts found; create .stock/workflows/<name>.js.'),
+          : ' No workflows found; create .stock/workflows/<name>.md (frontmatter + Markdown) or <name>.js.'),
     )
   }
   return found

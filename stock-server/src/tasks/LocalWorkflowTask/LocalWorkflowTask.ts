@@ -1,19 +1,20 @@
 /**
  * Simplified local workflow runtime.
  *
- * A workflow is a JavaScript/TypeScript module under
- * `.stock/workflows/<name>.{js,mjs,cjs,ts}` that default-exports an async
- * function receiving:
- *
- *   { args, argv, workflowName, runId, signal, agent, parallel, log }
+ * Workflows live under `.stock/workflows/`:
+ * - Declarative Markdown/YAML (`.md` / `.yaml` / `.yml`): parsed by
+ *   `tools/WorkflowTool/declarative.ts` (recommended for end users).
+ * - JavaScript/TypeScript modules (`.js` / `.mjs` / `.cjs` / `.ts`):
+ *   default-export an async function receiving
+ *   `{ args, argv, workflowName, runId, signal, agent, parallel, log }`.
  *
  * `agent({ prompt, ... })` runs a subagent through the regular `runAgent`
  * pipeline and returns its final text (or a structured object when `schema`
- * is provided). `parallel(tasks, concurrency?)` runs thunk functions
- * concurrently. Each run is registered as a `local_workflow` background task.
+ * is provided). Each run is registered as a `local_workflow` background task.
  */
 
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   OUTPUT_FILE_TAG,
@@ -31,6 +32,7 @@ import { createTaskStateBase, generateTaskId } from '../../Task.js'
 import type { Tool, ToolUseContext, Tools } from '../../Tool.js'
 import { runAgent } from '../../tools/AgentTool/runAgent.js'
 import { isBuiltInAgent } from '../../tools/AgentTool/loadAgentsDir.js'
+import { createDeclarativeWorkflowRunner } from '../../tools/WorkflowTool/declarative.js'
 import {
   createSyntheticOutputTool,
   SYNTHETIC_OUTPUT_TOOL_NAME,
@@ -754,7 +756,15 @@ async function executeWorkflowTask(params: StartWorkflowTaskOptions & {
   })
 
   try {
-    const loaded = await loadWorkflowModule(scriptPath)
+    const ext = extname(scriptPath).toLowerCase()
+    let run: (ctx: WorkflowContext) => Promise<unknown> | unknown
+    if (ext === '.md' || ext === '.yaml' || ext === '.yml') {
+      const raw = await readFile(scriptPath, 'utf8')
+      run = createDeclarativeWorkflowRunner(raw, ext === '.md')
+    } else {
+      const loaded = await loadWorkflowModule(scriptPath)
+      run = loaded.run
+    }
     const abortPromise = new Promise<never>((_, reject) => {
       if (abortController.signal.aborted) {
         reject(new AbortError())
@@ -767,7 +777,7 @@ async function executeWorkflowTask(params: StartWorkflowTaskOptions & {
       )
     })
     const result = await Promise.race([
-      Promise.resolve().then(() => loaded.run(ctx)),
+      Promise.resolve().then(() => run(ctx)),
       abortPromise,
     ])
     if (abortController.signal.aborted) {

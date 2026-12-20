@@ -8,7 +8,7 @@ const call: LocalCommandCall = async () => {
     return {
       type: 'text',
       value:
-        '当前项目还没有工作流。在 .stock/workflows/ 下创建 <name>.js（默认导出 async function(ctx)），即可通过 Workflow 工具或 /<name> 运行。',
+        '当前项目还没有工作流。在 .stock/workflows/ 下创建 <name>.md（YAML frontmatter + Markdown），即可通过 Workflow 工具或 /<name> 运行；高级用法也支持 .yaml/.yml 和 .js/.ts。',
     }
   }
   const lines = ['可用工作流：']
