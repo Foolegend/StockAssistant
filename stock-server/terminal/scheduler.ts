@@ -387,6 +387,16 @@ export interface TaskSchedulerDeps {
   store: ScheduledTaskStore;
   getPreferences: () => string[];
   onRunFinished: (session: ScheduledSessionResult) => void;
+  onRunCompleted?: (info: {
+    taskId: number;
+    taskTitle: string;
+    status: 'success' | 'failed';
+    result: string | null;
+    error: string | null;
+    sessionId: string;
+    startedAt: string;
+    finishedAt: string;
+  }) => void;
   log?: (message: string) => void;
   tickMs?: number;
   timeoutMs?: number;
@@ -700,7 +710,7 @@ export class TaskScheduler {
     outcome: { ok: boolean; result: string | null; error: string | null },
   ): void {
     const finishedAt = new Date().toISOString();
-    const status: ScheduledRunStatus = outcome.ok ? 'success' : 'failed';
+    const status: 'success' | 'failed' = outcome.ok ? 'success' : 'failed';
     try {
       this.store.finishRun(run.id, {
         status,
@@ -736,6 +746,21 @@ export class TaskScheduler {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.deps.log?.(`scheduled session register failed: ${message}`);
+    }
+    try {
+      this.deps.onRunCompleted?.({
+        taskId: task.id,
+        taskTitle: task.title,
+        status: outcome.ok ? 'success' : 'failed',
+        result: outcome.result,
+        error: outcome.error,
+        sessionId,
+        startedAt,
+        finishedAt,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.deps.log?.(`scheduled completion hook failed: ${message}`);
     }
   }
 }

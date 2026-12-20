@@ -273,6 +273,16 @@ export class StockChatComponent implements OnDestroy {
   editingTaskPrompt = '';
   editingTaskEnabled = true;
 
+  notifyEnabled = false;
+  notifyWebhooks = '';
+  notifyTelegramBotToken = '';
+  notifyTelegramChatId = '';
+  notifyLoading = false;
+  notifySaving = false;
+  notifyTesting = false;
+  notifyMessage: string | null = null;
+  notifyError: string | null = null;
+
   catalog: CapabilityCatalog | null = null;
   catalogLoading = false;
   catalogError: string | null = null;
@@ -1118,7 +1128,129 @@ export class StockChatComponent implements OnDestroy {
   async openScheduledTasks(): Promise<void> {
     this.scheduledTasksOpen = true;
     this.scheduledTasksError = null;
-    await this.loadScheduledTasks();
+    this.notifyMessage = null;
+    this.notifyError = null;
+    await Promise.all([
+      this.loadScheduledTasks(),
+      this.loadNotificationsConfig(),
+    ]);
+  }
+
+  private notificationPayload(): Record<string, unknown> {
+    return {
+      enabled: this.notifyEnabled,
+      webhooks: this.notifyWebhooks,
+      telegramBotToken: this.notifyTelegramBotToken,
+      telegramChatId: this.notifyTelegramChatId,
+    };
+  }
+
+  private applyNotificationConfig(value: unknown): void {
+    if (typeof value !== 'object' || value === null) return;
+    const config = value as {
+      enabled?: unknown;
+      webhooks?: unknown;
+      telegramBotToken?: unknown;
+      telegramChatId?: unknown;
+    };
+    this.notifyEnabled = config.enabled !== false;
+    this.notifyWebhooks = Array.isArray(config.webhooks)
+      ? config.webhooks.filter((item): item is string => typeof item === 'string').join('\n')
+      : '';
+    this.notifyTelegramBotToken =
+      typeof config.telegramBotToken === 'string' ? config.telegramBotToken : '';
+    this.notifyTelegramChatId =
+      typeof config.telegramChatId === 'string' ? config.telegramChatId : '';
+  }
+
+  async loadNotificationsConfig(): Promise<void> {
+    this.notifyLoading = true;
+    try {
+      const response = await apiFetch(`${this.apiBaseUrl}/agent/notifications/config`);
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      const body = (await response.json()) as { config?: unknown };
+      this.applyNotificationConfig(body.config);
+      this.notifyError = null;
+    } catch (error: unknown) {
+      this.notifyError =
+        error instanceof Error ? error.message : '通知配置加载失败';
+    } finally {
+      this.notifyLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async saveNotifications(): Promise<void> {
+    if (this.notifySaving || this.notifyLoading) return;
+    this.notifySaving = true;
+    this.notifyMessage = null;
+    this.notifyError = null;
+    try {
+      const response = await apiFetch(
+        `${this.apiBaseUrl}/agent/notifications/config`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.notificationPayload()),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      const body = (await response.json()) as { config?: unknown };
+      this.applyNotificationConfig(body.config);
+      this.notifyMessage = '通知设置已保存';
+    } catch (error: unknown) {
+      this.notifyError =
+        error instanceof Error ? error.message : '通知设置保存失败';
+    } finally {
+      this.notifySaving = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async testNotifications(): Promise<void> {
+    if (this.notifyTesting || this.notifyLoading) return;
+    this.notifyTesting = true;
+    this.notifyMessage = null;
+    this.notifyError = null;
+    try {
+      const response = await apiFetch(
+        `${this.apiBaseUrl}/agent/notifications/test`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.notificationPayload()),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      const body = (await response.json()) as {
+        results?: Array<{ target?: string; ok?: boolean; error?: string }>;
+        sent?: number;
+        failed?: number;
+      };
+      const sent = body.sent ?? 0;
+      const failed = body.failed ?? 0;
+      if (failed > 0) {
+        const failures = (body.results ?? [])
+          .filter((item) => item.ok === false)
+          .map((item) => `${item.target ?? '目标'}：${item.error ?? '失败'}`)
+          .join('；');
+        this.notifyError = `测试通知成功 ${sent} 个，失败 ${failed} 个${failures ? `（${failures}）` : ''}`;
+      } else {
+        this.notifyMessage = `测试通知已发送（成功 ${sent} 个）`;
+      }
+    } catch (error: unknown) {
+      this.notifyError =
+        error instanceof Error ? error.message : '测试通知发送失败';
+    } finally {
+      this.notifyTesting = false;
+      this.cdr.detectChanges();
+    }
   }
 
   closeScheduledTasks(): void {

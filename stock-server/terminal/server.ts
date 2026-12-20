@@ -31,6 +31,9 @@
  *   DELETE /agent/scheduled-tasks/:id
  *   POST   /agent/scheduled-tasks/:id/run      (run now)
  *   GET    /agent/scheduled-tasks/:id/runs     (run history)
+ *   GET    /agent/notifications/config
+ *   PATCH  /agent/notifications/config
+ *   POST   /agent/notifications/test
  *
  * WebSocket:
  *   /terminal/ws?session=<id>&cols=<n>&rows=<n>
@@ -58,6 +61,14 @@ import {
   TaskScheduler,
 } from './scheduler';
 import { SessionStore } from './store';
+import {
+  formatTaskNotification,
+  hasNotificationTargets,
+  NotificationStore,
+  normalizeNotificationConfig,
+  sendNotification,
+  type NotificationConfig,
+} from './notifications';
 import {
   clearTranscriptCache,
   detectPendingApproval,
@@ -305,6 +316,7 @@ const sessions = new Map<string, Session>();
 const store = new SessionStore(dbPath);
 const preferenceStore = new PreferenceStore(dbPath);
 const taskStore = new ScheduledTaskStore(dbPath);
+const notificationStore = new NotificationStore(dbPath);
 const MAX_BUFFER = 200_000;
 /** Upper bound for a manually entered session title. */
 const MAX_TITLE_LENGTH = 80;
@@ -430,6 +442,57 @@ async function readJsonBody(
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function parseNotificationConfigBody(
+  body: Record<string, unknown>,
+  current: NotificationConfig,
+): NotificationConfig | string {
+  let webhooks = current.webhooks;
+  if (body['webhooks'] !== undefined) {
+    const raw = body['webhooks'];
+    let items: string[];
+    if (Array.isArray(raw)) {
+      items = raw.map(item => (typeof item === 'string' ? item : ''));
+    } else if (typeof raw === 'string') {
+      items = raw.split(/[\n,]+/);
+    } else {
+      return 'webhooks 必须是字符串或数组';
+    }
+    const next: string[] = [];
+    for (const item of items) {
+      const value = item.trim();
+      if (!value) continue;
+      let parsed: URL;
+      try {
+        parsed = new URL(value);
+      } catch {
+        return `Webhook 地址无效：${value}`;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return `Webhook 仅支持 http/https：${value}`;
+      }
+      next.push(value);
+    }
+    if (next.length > 20) return 'Webhook 最多支持 20 个';
+    webhooks = next;
+  }
+  const enabled =
+    typeof body['enabled'] === 'boolean' ? body['enabled'] : current.enabled;
+  const telegramBotToken =
+    typeof body['telegramBotToken'] === 'string'
+      ? body['telegramBotToken'].trim()
+      : current.telegramBotToken;
+  const telegramChatId =
+    typeof body['telegramChatId'] === 'string'
+      ? body['telegramChatId'].trim()
+      : current.telegramChatId;
+  return normalizeNotificationConfig({
+    enabled,
+    webhooks,
+    telegramBotToken,
+    telegramChatId,
+  });
 }
 
 function nowIso(): string {
@@ -925,6 +988,19 @@ const scheduler = new TaskScheduler({
   store: taskStore,
   getPreferences: () => preferencePromptLines(preferenceStore.listEnabled()),
   onRunFinished: (session) => registerScheduledSession(session),
+  onRunCompleted: (info) => {
+    const config = notificationStore.load();
+    if (!config.enabled || !hasNotificationTargets(config)) return;
+    const payload = formatTaskNotification(info);
+    void sendNotification(config, payload)
+      .then((results) => {
+        const failed = results.filter((result) => !result.ok);
+        if (failed.length > 0) {
+          console.warn('[notify] some targets failed:', failed);
+        }
+      })
+      .catch((error) => console.warn('[notify] send failed:', error));
+  },
   log: (message) => console.log(`[scheduler] ${message}`),
   timeoutMs: Number(process.env.INVEST_TASK_TIMEOUT_MS) || undefined,
 });
@@ -948,6 +1024,7 @@ function shutdown(): void {
     store.close();
     preferenceStore.close();
     taskStore.close();
+    notificationStore.close();
   } catch {
     // Best effort on shutdown.
   }
@@ -1257,6 +1334,46 @@ const server = Bun.serve<SocketData>({
         return json({ ok: true });
       }
       return json({ detail: '不支持的请求方法' }, 405);
+    }
+
+    if (url.pathname === '/agent/notifications/config') {
+      if (method === 'GET') {
+        return json({ config: notificationStore.load() });
+      }
+      if (method === 'PATCH') {
+        const body = await readJsonBody(request);
+        if (!body) return json({ detail: '请求体不是有效的 JSON' }, 400);
+        const next = parseNotificationConfigBody(body, notificationStore.load());
+        if (typeof next === 'string') return json({ detail: next }, 400);
+        return json({ config: notificationStore.save(next) });
+      }
+      return json({ detail: '不支持的请求方法' }, 405);
+    }
+
+    if (method === 'POST' && url.pathname === '/agent/notifications/test') {
+      const body = (await readJsonBody(request)) ?? {};
+      const next = parseNotificationConfigBody(body, notificationStore.load());
+      if (typeof next === 'string') return json({ detail: next }, 400);
+      if (!hasNotificationTargets(next)) {
+        return json(
+          { detail: '请先填写至少一个 Webhook 或 Telegram 配置' },
+          400,
+        );
+      }
+      const results = await sendNotification(
+        next,
+        {
+          title: 'StockAssistant 通知测试',
+          body: '如果你收到这条消息，说明定时任务通知配置已经生效。',
+        },
+        { force: true },
+      );
+      const sent = results.filter((result) => result.ok).length;
+      return json({
+        results,
+        sent,
+        failed: results.length - sent,
+      });
     }
 
     if (method === 'GET' && url.pathname === '/sessions') {

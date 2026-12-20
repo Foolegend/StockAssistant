@@ -275,6 +275,11 @@ python -m venv .venv
 - 后端未运行期间错过的任务，会在下次启动后补跑一次。
 - 自动任务运行时会提示模型不要使用 `AskUserQuestion` 等待交互；单次运行默认超时 30 分钟，可用 `INVEST_TASK_TIMEOUT_MS` 调整。
 - 自动任务使用当前长期偏好，并沿用 `.stock` 中的技能、命令、Agent 与 MCP 配置。
+- 定时任务运行完成后可通过「定时任务 → 完成通知」或 `.env` 推送提醒（App 关闭时也能收到）：
+  - Webhook（每行一个）：企业微信群机器人、钉钉机器人、飞书机器人、Server酱、ntfy、通用 JSON Webhook 自动识别格式
+  - Telegram Bot Token + Chat ID
+  - 相关环境变量：`INVEST_NOTIFY_WEBHOOKS`、`INVEST_NOTIFY_TELEGRAM_BOT_TOKEN`、`INVEST_NOTIFY_TELEGRAM_CHAT_ID`
+  - 前端提供「保存通知设置」「发送测试通知」，后端接口：`GET/PATCH /agent/notifications/config`、`POST /agent/notifications/test`
 
 ## 🧭 工作流（Workflows）
 

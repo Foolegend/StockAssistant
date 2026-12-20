@@ -546,6 +546,69 @@
                 还没有定时任务。填写任务名称、每日时间和提示词即可创建，例如每天 09:15 监控自选股。
               </p>
             }
+            <section class="notify-settings" aria-label="定时任务完成通知">
+              <div class="notify-head">
+                <div>
+                  <h3>完成通知</h3>
+                  <p>定时任务运行完成后，通过 Webhook 或 Telegram 推送到手机/群聊；App 关闭时也能收到。</p>
+                </div>
+                <label class="task-enabled notify-toggle">
+                  <input type="checkbox" [(ngModel)]="notifyEnabled" />
+                  启用通知
+                </label>
+              </div>
+              <label class="notify-field">
+                Webhook 地址（每行一个，支持企业微信 / 钉钉 / 飞书 / Server酱 / ntfy / 通用 JSON）
+                <textarea
+                  rows="2"
+                  [(ngModel)]="notifyWebhooks"
+                  placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+                ></textarea>
+              </label>
+              <div class="notify-grid">
+                <label class="notify-field">
+                  Telegram Bot Token
+                  <input
+                    type="text"
+                    [(ngModel)]="notifyTelegramBotToken"
+                    placeholder="123456:ABC..."
+                    autocomplete="off"
+                  />
+                </label>
+                <label class="notify-field">
+                  Telegram Chat ID
+                  <input
+                    type="text"
+                    [(ngModel)]="notifyTelegramChatId"
+                    placeholder="例如 123456789"
+                    autocomplete="off"
+                  />
+                </label>
+              </div>
+              @if (notifyError) {
+                <div class="modal-error" role="alert">{{ notifyError }}</div>
+              }
+              @if (notifyMessage) {
+                <p class="notify-message">{{ notifyMessage }}</p>
+              }
+              <div class="task-actions notify-actions">
+                <button
+                  type="button"
+                  class="primary"
+                  [disabled]="notifySaving || notifyLoading"
+                  (click)="saveNotifications()"
+                  >
+                  {{ notifySaving ? '保存中…' : '保存通知设置' }}
+                </button>
+                <button
+                  type="button"
+                  [disabled]="notifyTesting || notifyLoading"
+                  (click)="testNotifications()"
+                  >
+                  {{ notifyTesting ? '发送中…' : '发送测试通知' }}
+                </button>
+              </div>
+            </section>
           </div>
         </div>
       }

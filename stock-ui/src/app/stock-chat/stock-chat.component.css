@@ -1613,6 +1613,14 @@ button:disabled {
     padding: 16px;
   }
 
+  .notify-head {
+    flex-wrap: wrap;
+  }
+
+  .notify-grid {
+    grid-template-columns: 1fr;
+  }
+
   .mobile-brand-mark {
     display: grid !important;
     width: 30px;
@@ -2215,6 +2223,92 @@ button:disabled {
 .task-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.notify-settings {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #e8edf2;
+}
+
+.notify-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.notify-head h3 {
+  margin: 0;
+  color: #22364b;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.notify-head p {
+  margin: 5px 0 0;
+  color: #7b8898;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.notify-toggle {
+  flex: 0 0 auto;
+  padding-top: 1px;
+}
+
+.notify-field {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+  color: #4c5f73;
+  font-size: 11px;
+}
+
+.notify-field textarea,
+.notify-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid #d9e1ea;
+  border-radius: 6px;
+  color: #2a3b50;
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.notify-field input {
+  height: 32px;
+  padding: 0 9px;
+}
+
+.notify-field textarea {
+  resize: vertical;
+}
+
+.notify-field textarea:focus,
+.notify-field input:focus {
+  border-color: #96b1d3;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(70, 116, 174, 0.09);
+}
+
+.notify-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.notify-message {
+  margin: 10px 0 0;
+  color: #2f6f4a;
+  font-size: 11px;
+}
+
+.notify-actions {
+  margin-top: 10px;
 }
 
 @media (max-width: 560px) {
