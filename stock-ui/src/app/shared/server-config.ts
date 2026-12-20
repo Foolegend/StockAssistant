@@ -33,6 +33,20 @@ function normalizeBaseUrl(raw: string): string {
   return value.replace(/\/+$/, '');
 }
 
+export function isNativePlatform(): boolean {
+  if (typeof window === 'undefined') return false;
+  const capacitor = (
+    window as unknown as {
+      Capacitor?: { isNativePlatform?: () => boolean };
+    }
+  ).Capacitor;
+  try {
+    return capacitor?.isNativePlatform?.() === true;
+  } catch {
+    return false;
+  }
+}
+
 function defaultBaseUrl(): string {
   if (typeof window === 'undefined') {
     return `http://127.0.0.1:${DEFAULT_PORT}`;
@@ -59,8 +73,11 @@ export function getServerConfig(): ServerConfig {
   } catch {
     // localStorage may be unavailable in private mode; fall back to defaults.
   }
+  const normalized = normalizeBaseUrl(baseUrl);
   return {
-    baseUrl: normalizeBaseUrl(baseUrl) || defaultBaseUrl(),
+    // Native Android/iOS builds have no meaningful default host; the user
+    // chooses the backend address in the connection dialog.
+    baseUrl: normalized || (isNativePlatform() ? '' : defaultBaseUrl()),
     token: token.trim(),
   };
 }
@@ -102,6 +119,7 @@ export function clearServerConfig(): void {
 }
 
 export function isLocalPage(): boolean {
+  if (isNativePlatform()) return false;
   return (
     typeof window !== 'undefined' &&
     isLocalHostname(window.location.hostname)
@@ -145,9 +163,13 @@ export function buildWsUrl(
 ): string {
   let base: URL;
   try {
-    base = new URL(getApiBaseUrl());
+    base = new URL(
+      getApiBaseUrl() ||
+        defaultBaseUrl() ||
+        `http://127.0.0.1:${DEFAULT_PORT}`,
+    );
   } catch {
-    base = new URL(defaultBaseUrl());
+    base = new URL(`http://127.0.0.1:${DEFAULT_PORT}`);
   }
   const protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = new URLSearchParams();
@@ -167,7 +189,7 @@ export function buildWsUrl(
  */
 export async function ensureServerAuth(): Promise<boolean> {
   if (getAuthToken()) return true;
-  if (!isLocalPage()) return false;
+  if (isNativePlatform() || !isLocalPage()) return false;
   try {
     const response = await fetch(`${getApiBaseUrl()}/auth/token`);
     if (!response.ok) return false;

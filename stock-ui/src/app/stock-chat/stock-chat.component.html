@@ -695,11 +695,18 @@
                 </button>
               </p>
             }
-            <p class="modal-hint">
-              手机访问步骤：用 <code>INVEST_TERMINAL_HOST=0.0.0.0</code> 启动后端并在
-              <code>stock-ui</code> 执行构建；手机浏览器打开局域网地址
-              <code>http://电脑IP:8015</code>，再到「连接」中填入上方令牌。
-            </p>
+            @if (isNativeApp) {
+              <p class="modal-hint">
+                安卓 App：填写电脑后端地址（如 <code>http://192.168.0.119:8015</code>）
+                和配对令牌；手机与电脑在同一局域网或 Tailscale 网络即可。
+              </p>
+            } @else {
+              <p class="modal-hint">
+                手机访问步骤：用 <code>INVEST_TERMINAL_HOST=0.0.0.0</code> 启动后端并在
+                <code>stock-ui</code> 执行构建；手机浏览器打开局域网地址
+                <code>http://电脑IP:8015</code>，再到「连接」中填入上方令牌。
+              </p>
+            }
             <div class="connection-actions">
               <button
                 type="button"

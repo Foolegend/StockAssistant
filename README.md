@@ -257,6 +257,46 @@ python -m venv .venv
 - 除 `/health` 和本机可访问的 `/auth/token` 外，所有 HTTP、SSE、WebSocket 接口都需要配对令牌（`Authorization: Bearer <token>`、`X-Auth-Token` 或 `?token=`）。
 - 不要把 `INVEST_TERMINAL_HOST=0.0.0.0` 直接暴露到公网；CLI 使用 `--dangerously-skip-permissions`，只应在可信局域网或 VPN 内使用。
 
+## 📦 Android App（Capacitor）
+
+`stock-ui` 已集成 Capacitor Android 工程（[capacitor.config.ts](stock-ui/capacitor.config.ts)、[android/](stock-ui/android/)），可以把同一套前端打包成 APK。
+
+**环境要求**
+
+- Node.js 24+（Capacitor CLI 要求；仓库启动脚本自动准备的 Node 26 可用：`export PATH="$HOME/.local/share/stockassistant-node/v26.13.1/bin:$PATH"`）
+- JDK 21
+- Android Studio（或 Android SDK Command-line Tools + 平台 37）
+
+**首次构建**
+
+```bash
+cd stock-ui
+npm install
+npm run cap:sync        # 构建 Angular 并同步到 android/
+```
+
+然后在 Android Studio 中打开并构建：
+
+```bash
+npm run cap:open
+# 在 Android Studio 里 Build > Build Bundle(s) / APK(s) > Build APK(s)
+```
+
+或者本机已配置 Android SDK 时直接命令行打 Debug APK：
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"   # Windows 用 Gradle 环境变量方式配置
+npm run cap:build:android
+# 输出：stock-ui/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+**App 使用方式**
+
+- 首次打开 App 会弹出「服务器连接」，填写电脑后端地址（如 `http://192.168.0.119:8015`）和配对令牌；电脑端可用启动脚本选择 `2` 或 `3` 开放访问，或使用 Tailscale HTTPS 地址
+- Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入），并替换了应用图标与启动页
+- WebView 资源在 `npm run cap:sync` 时自动复制；`android/app/src/main/assets/public` 和 `capacitor.config.json` 已在 `.gitignore`
+- Debug APK 仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
+
 ## 🎤 离线语音输入
 
 分析视图输入框右侧的「语音」按钮支持本地离线语音输入：点击开始录音（录满 60 秒自动结束），再次点击结束并转写，识别结果会追加到输入框，可编辑后再发送。浏览器只负责录音并编码为 16 kHz 单声道 WAV（几十 KB），POST 到本机 `/speech/transcribe`；音频和文本都不经过外网。

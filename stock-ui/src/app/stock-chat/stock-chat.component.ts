@@ -23,6 +23,7 @@ import {
   getApiBaseUrl,
   getServerConfig,
   isLocalPage,
+  isNativePlatform,
   setServerConfig,
 } from '../shared/server-config';
 import { TerminalComponent } from '../terminal/terminal.component';
@@ -206,6 +207,7 @@ export class StockChatComponent implements OnDestroy {
     '分析一只股票时，应该先看哪些指标？',
     '帮我比较两家公司的商业模式',
   ];
+  readonly isNativeApp = isNativePlatform();
   readonly copyStates: Record<string, 'idle' | 'copied' | 'failed'> = {};
   readonly preferenceCategories: PreferenceCategory[] = [
     { id: 'market', label: '市场' },
@@ -320,9 +322,16 @@ export class StockChatComponent implements OnDestroy {
   }
 
   private async initialize(): Promise<void> {
+    if (isNativePlatform() && !getApiBaseUrl()) {
+      void this.openConnection();
+      this.cdr.markForCheck();
+      return;
+    }
     const ready = await ensureServerAuth();
     if (!ready) {
       void this.openConnection();
+      this.cdr.markForCheck();
+      return;
     }
     await this.loadTerminalSessions();
     this.cdr.markForCheck();
