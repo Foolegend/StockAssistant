@@ -122,16 +122,6 @@
     </div>
 
     <div class="sidebar-bottom">
-      <button
-        class="preferences-button"
-        type="button"
-        (click)="openPreferences()"
-        title="查看和管理长期偏好"
-        aria-label="查看和管理长期偏好"
-        >
-        <span aria-hidden="true">◎</span>
-        <span>长期偏好</span>
-      </button>
       <div class="privacy-note">
         <span class="privacy-dot" aria-hidden="true"></span>
         <span>仅用于研究参考</span>
@@ -150,6 +140,26 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button
+          class="topbar-menu-button"
+          type="button"
+          (click)="openScheduledTasks()"
+          title="管理每日定时任务"
+          aria-label="管理每日定时任务"
+          >
+          <span class="topbar-menu-button-icon" aria-hidden="true">⏱</span>
+          定时任务
+        </button>
+        <button
+          class="topbar-menu-button"
+          type="button"
+          (click)="openPreferences()"
+          title="查看和管理长期偏好"
+          aria-label="查看和管理长期偏好"
+          >
+          <span class="topbar-menu-button-icon" aria-hidden="true">◎</span>
+          长期偏好
+        </button>
         <button
           class="capability-button"
           type="button"
@@ -288,6 +298,193 @@
             @if (!preferences.length && !preferencesLoading) {
               <p class="modal-empty">
                 还没有记录长期偏好。可以在上方按分类手动添加，例如“只关注 A 股”。
+              </p>
+            }
+          </div>
+        </div>
+      }
+
+      @if (scheduledTasksOpen) {
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="定时任务"
+          (click)="closeScheduledTasks()"
+          >
+          <div class="modal task-modal" (click)="$event.stopPropagation()">
+            <header class="modal-header">
+              <div>
+                <h2>定时任务</h2>
+                <p>每天按本机时间自动运行一段分析任务；每次运行都会生成一个新的分析会话，可在左侧查看完整过程与结论。</p>
+              </div>
+              <button
+                class="modal-close"
+                type="button"
+                (click)="closeScheduledTasks()"
+                aria-label="关闭"
+                >
+                ✕
+              </button>
+            </header>
+            @if (scheduledTasksError) {
+              <div class="modal-error" role="alert">
+                {{ scheduledTasksError }}
+              </div>
+            }
+            <div class="task-form">
+              <input
+                class="task-title-input"
+                type="text"
+                [(ngModel)]="taskDraftTitle"
+                placeholder="任务名称，例如：关注自选股异动"
+                aria-label="任务名称"
+                maxlength="80"
+                />
+              <input
+                class="task-time-input"
+                type="time"
+                [(ngModel)]="taskDraftTime"
+                aria-label="每日运行时间"
+                />
+              <label class="task-enabled">
+                <input type="checkbox" [(ngModel)]="taskDraftEnabled" />
+                启用
+              </label>
+            </div>
+            <textarea
+              class="task-prompt-input"
+              rows="3"
+              [(ngModel)]="taskDraftPrompt"
+              placeholder="每天要执行的提示词，例如：分析我的自选股今日异动及原因，给出关注要点"
+              aria-label="任务提示词"
+              maxlength="4000"
+            ></textarea>
+            <div class="task-form-actions">
+              <button
+                class="preference-add"
+                type="button"
+                [disabled]="
+                  !taskDraftTitle.trim() ||
+                  !taskDraftPrompt.trim() ||
+                  scheduledTasksLoading
+                "
+                (click)="addScheduledTask()"
+                >
+                创建任务
+              </button>
+            </div>
+            @if (scheduledTasksLoading) {
+              <p class="modal-hint">处理中…</p>
+            }
+            @if (scheduledTasks.length) {
+              <ul class="task-list">
+                @for (task of scheduledTasks; track task.id) {
+                  <li
+                    class="task-item"
+                    [class.disabled]="!task.enabled"
+                    >
+                    @if (editingTaskId !== task.id) {
+                      <div class="task-head">
+                        <span class="task-time-chip">{{ task.time }}</span>
+                        <span class="task-title">{{ task.title }}</span>
+                        <span
+                          class="task-status"
+                          [class.running]="task.running"
+                          [class.success]="!task.running && task.last_status === 'success'"
+                          [class.failed]="!task.running && task.last_status === 'failed'"
+                          >
+                          {{ taskStatusText(task) }}
+                        </span>
+                      </div>
+                      <p class="task-prompt">{{ task.prompt }}</p>
+                      <p class="task-meta">
+                        下次运行：{{ taskNextRunText(task) }}
+                        @if (task.last_run_at) {
+                          · 上次运行：{{ formatTaskTime(task.last_run_at) }}
+                        }
+                      </p>
+                      @if (task.last_error) {
+                        <p class="task-error">{{ task.last_error }}</p>
+                      }
+                      <div class="task-actions">
+                        <button
+                          type="button"
+                          [disabled]="task.running || scheduledTasksLoading"
+                          (click)="runScheduledTask(task)"
+                          >
+                          立即运行
+                        </button>
+                        @if (task.last_session_id) {
+                          <button type="button" (click)="openTaskSession(task)">
+                            查看结果
+                          </button>
+                        }
+                        <button type="button" (click)="toggleScheduledTask(task)">
+                          {{ task.enabled ? '停用' : '启用' }}
+                        </button>
+                        <button type="button" (click)="startEditingTask(task)">
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          class="danger"
+                          (click)="deleteScheduledTask(task)"
+                          >
+                          删除
+                        </button>
+                      </div>
+                    } @else {
+                      <div class="task-form">
+                        <input
+                          class="task-title-input"
+                          type="text"
+                          [(ngModel)]="editingTaskTitle"
+                          aria-label="编辑任务名称"
+                          maxlength="80"
+                          />
+                        <input
+                          class="task-time-input"
+                          type="time"
+                          [(ngModel)]="editingTaskTime"
+                          aria-label="编辑每日运行时间"
+                          />
+                        <label class="task-enabled">
+                          <input type="checkbox" [(ngModel)]="editingTaskEnabled" />
+                          启用
+                        </label>
+                      </div>
+                      <textarea
+                        class="task-prompt-input"
+                        rows="3"
+                        [(ngModel)]="editingTaskPrompt"
+                        aria-label="编辑任务提示词"
+                        maxlength="4000"
+                      ></textarea>
+                      <div class="task-actions">
+                        <button
+                          type="button"
+                          class="primary"
+                          [disabled]="
+                            !editingTaskTitle.trim() ||
+                            !editingTaskPrompt.trim() ||
+                            scheduledTasksLoading
+                          "
+                          (click)="saveTaskEdit(task)"
+                          >
+                          保存
+                        </button>
+                        <button type="button" (click)="cancelEditingTask()">
+                          取消
+                        </button>
+                      </div>
+                    }
+                  </li>
+                }
+              </ul>
+            } @else if (!scheduledTasksLoading) {
+              <p class="modal-empty">
+                还没有定时任务。填写任务名称、每日时间和提示词即可创建，例如每天 09:15 监控自选股。
               </p>
             }
           </div>

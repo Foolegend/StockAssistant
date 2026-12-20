@@ -75,6 +75,12 @@ HTTP 接口：
 | POST | `/agent/preferences` | 新增偏好（`content`、`category`） |
 | PATCH | `/agent/preferences/{id}` | 修改内容、分类或启用状态 |
 | DELETE | `/agent/preferences/{id}` | 删除偏好 |
+| GET | `/agent/scheduled-tasks` | 定时任务列表（含运行状态） |
+| POST | `/agent/scheduled-tasks` | 新增定时任务（`title`、`prompt`、`time`=HH:MM、`enabled`） |
+| PATCH | `/agent/scheduled-tasks/{id}` | 修改任务名称、提示词、时间或启用状态 |
+| DELETE | `/agent/scheduled-tasks/{id}` | 删除定时任务 |
+| POST | `/agent/scheduled-tasks/{id}/run` | 立即运行一次（异步执行） |
+| GET | `/agent/scheduled-tasks/{id}/runs` | 最近运行记录 |
 
 WebSocket 必须带 `session=<id>`；未知或已删除的会话会以关闭码 `4404` / `4001` 结束，缺少会话 ID 返回 `4400`。
 
@@ -218,6 +224,15 @@ python -m venv .venv
 
 模型默认位于 `stock-server/models/sense-voice-zh-en-ja-ko-yue-2024-07-17`（含 `model.int8.onnx`、`tokens.txt`），可用 `INVEST_SPEECH_MODEL` 覆盖。`GET /speech/status` 返回当前模型路径、是否需要下载及下载进度（`ready` / `needs_download` / `downloading` / `progress`）。
 
+## ⏰ 定时任务
+
+侧栏底部「定时任务」可创建每日任务：填写名称、每日运行时间（本机时区 `HH:MM`）和执行提示词即可。启用后，后端调度器会在每天该时间自动以 headless 模式（`--print --output-format json`）运行一次 CLI，把分析结果保存为一条新的会话（标题形如 `任务名称 · MM-DD`），可在左侧栏打开查看完整过程与结论，也可以在任务面板中「立即运行」或查看最近一次错误。
+
+- 任务与运行记录保存在同一 SQLite 数据库（`scheduled_tasks` / `scheduled_task_runs` 表）。
+- 后端未运行期间错过的任务，会在下次启动后补跑一次。
+- 自动任务运行时会提示模型不要使用 `AskUserQuestion` 等待交互；单次运行默认超时 30 分钟，可用 `INVEST_TASK_TIMEOUT_MS` 调整。
+- 自动任务使用当前长期偏好，并沿用 `.stock` 中的技能、命令、Agent 与 MCP 配置。
+
 ## 📁 目录结构
 
 - `stock-server/`
@@ -243,4 +258,5 @@ python -m venv .venv
 - `.stock` 中的技能脚本使用仓库根目录的 `.venv`（终端会把 `.venv` 加入 CLI 子进程 `PATH`）；MCP server（`quant_tools_server.py`）为纯标准库实现。
 - 分析引擎需要一个兼容 Anthropic Messages API 的端点；模型是否输出 `thinking` 取决于模型本身。
 - 长期偏好在会话创建（CLI 启动）时注入系统提示词；修改偏好后，已运行的会话需新建会话才会应用。
+- 定时任务由后端进程内的调度器执行，后端需保持运行；任务以 headless 模式运行，不占用常驻终端会话。
 - 原聊天页 `/chat` 的 `/agent/chat/*` 等接口已随 `server/` 删除，页面仅作历史参考；当前仅保留 `/agent/preferences` 用于长期偏好管理。

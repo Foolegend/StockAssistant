@@ -109,6 +109,22 @@ interface PreferenceCategory {
   label: string;
 }
 
+interface ScheduledTask {
+  id: number;
+  title: string;
+  prompt: string;
+  time: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+  last_run_at: string | null;
+  last_status: 'running' | 'success' | 'failed' | null;
+  last_error: string | null;
+  last_session_id: string | null;
+  next_run_at: string | null;
+  running: boolean;
+}
+
 /** Human-readable action names for the tools the agent may call. */
 const TOOL_LABELS: Record<string, string> = {
   ls: '浏览目录',
@@ -220,6 +236,20 @@ export class StockChatComponent implements OnDestroy {
   editingPreferenceId: number | null = null;
   editingContent = '';
 
+  scheduledTasks: ScheduledTask[] = [];
+  scheduledTasksOpen = false;
+  scheduledTasksLoading = false;
+  scheduledTasksError: string | null = null;
+  taskDraftTitle = '';
+  taskDraftTime = '09:00';
+  taskDraftPrompt = '';
+  taskDraftEnabled = true;
+  editingTaskId: number | null = null;
+  editingTaskTitle = '';
+  editingTaskTime = '09:00';
+  editingTaskPrompt = '';
+  editingTaskEnabled = true;
+
   catalog: CapabilityCatalog | null = null;
   catalogLoading = false;
   catalogError: string | null = null;
@@ -250,10 +280,10 @@ export class StockChatComponent implements OnDestroy {
   constructor(private cdr: ChangeDetectorRef) {
     this.currentConversation = this.createConversation();
     void this.loadTerminalSessions();
-    this.sessionPoll = setInterval(
-      () => void this.refreshTerminalSessions(),
-      15000,
-    );
+    this.sessionPoll = setInterval(() => {
+      void this.refreshTerminalSessions();
+      if (this.scheduledTasksOpen) void this.loadScheduledTasks(true);
+    }, 15000);
   }
 
   ngOnDestroy(): void {
@@ -893,6 +923,196 @@ export class StockChatComponent implements OnDestroy {
     return (
       this.preferenceCategories.find((item) => item.id === category)?.label ?? '其他'
     );
+  }
+
+  async openScheduledTasks(): Promise<void> {
+    this.scheduledTasksOpen = true;
+    this.scheduledTasksError = null;
+    await this.loadScheduledTasks();
+  }
+
+  closeScheduledTasks(): void {
+    this.scheduledTasksOpen = false;
+    this.cancelEditingTask();
+    this.cdr.markForCheck();
+  }
+
+  async addScheduledTask(): Promise<void> {
+    const title = this.taskDraftTitle.trim();
+    const prompt = this.taskDraftPrompt.trim();
+    if (!title || !prompt || this.scheduledTasksLoading) {
+      return;
+    }
+    this.scheduledTasksLoading = true;
+    try {
+      const response = await fetch(`${this.apiBaseUrl}/agent/scheduled-tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          prompt,
+          time: this.taskDraftTime || '09:00',
+          enabled: this.taskDraftEnabled,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      this.taskDraftTitle = '';
+      this.taskDraftPrompt = '';
+      this.taskDraftTime = '09:00';
+      this.taskDraftEnabled = true;
+      this.scheduledTasksError = null;
+      await this.loadScheduledTasks(true);
+    } catch (error: unknown) {
+      this.scheduledTasksError =
+        error instanceof Error ? error.message : '定时任务创建失败';
+    } finally {
+      this.scheduledTasksLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async toggleScheduledTask(task: ScheduledTask): Promise<void> {
+    await this.patchScheduledTask(task.id, { enabled: !task.enabled });
+  }
+
+  async runScheduledTask(task: ScheduledTask): Promise<void> {
+    if (this.scheduledTasksLoading || task.running) {
+      return;
+    }
+    this.scheduledTasksLoading = true;
+    try {
+      const response = await fetch(
+        `${this.apiBaseUrl}/agent/scheduled-tasks/${task.id}/run`,
+        { method: 'POST' },
+      );
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      this.scheduledTasksError = null;
+      await this.loadScheduledTasks(true);
+    } catch (error: unknown) {
+      this.scheduledTasksError =
+        error instanceof Error ? error.message : '定时任务启动失败';
+    } finally {
+      this.scheduledTasksLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteScheduledTask(task: ScheduledTask): Promise<void> {
+    if (this.scheduledTasksLoading) {
+      return;
+    }
+    this.scheduledTasksLoading = true;
+    try {
+      const response = await fetch(
+        `${this.apiBaseUrl}/agent/scheduled-tasks/${task.id}`,
+        { method: 'DELETE' },
+      );
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      this.scheduledTasks = this.scheduledTasks.filter(
+        (item) => item.id !== task.id,
+      );
+      if (this.editingTaskId === task.id) {
+        this.cancelEditingTask();
+      }
+      this.scheduledTasksError = null;
+    } catch (error: unknown) {
+      this.scheduledTasksError =
+        error instanceof Error ? error.message : '定时任务删除失败';
+    } finally {
+      this.scheduledTasksLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  startEditingTask(task: ScheduledTask): void {
+    this.editingTaskId = task.id;
+    this.editingTaskTitle = task.title;
+    this.editingTaskTime = task.time;
+    this.editingTaskPrompt = task.prompt;
+    this.editingTaskEnabled = task.enabled;
+    this.cdr.markForCheck();
+  }
+
+  cancelEditingTask(): void {
+    this.editingTaskId = null;
+    this.editingTaskTitle = '';
+    this.editingTaskTime = '09:00';
+    this.editingTaskPrompt = '';
+    this.editingTaskEnabled = true;
+  }
+
+  async saveTaskEdit(task: ScheduledTask): Promise<void> {
+    const title = this.editingTaskTitle.trim();
+    const prompt = this.editingTaskPrompt.trim();
+    if (!title || !prompt || this.scheduledTasksLoading) {
+      return;
+    }
+    const saved = await this.patchScheduledTask(task.id, {
+      title,
+      prompt,
+      time: this.editingTaskTime || task.time,
+      enabled: this.editingTaskEnabled,
+    });
+    if (saved) {
+      this.cancelEditingTask();
+    }
+  }
+
+  async openTaskSession(task: ScheduledTask): Promise<void> {
+    const sessionId = task.last_session_id;
+    if (!sessionId) {
+      return;
+    }
+    try {
+      const sessions = await this.fetchTerminalSessions();
+      this.applySessions(sessions);
+      const target = this.conversations.find(
+        (item) => item.threadId === sessionId,
+      );
+      if (!target) {
+        this.scheduledTasksError = '未找到该次运行对应的会话，请稍后重试';
+        this.cdr.detectChanges();
+        return;
+      }
+      this.selectSession(target);
+      this.scheduledTasksOpen = false;
+      this.cdr.detectChanges();
+    } catch (error: unknown) {
+      this.scheduledTasksError =
+        error instanceof Error ? error.message : '打开会话失败';
+      this.cdr.detectChanges();
+    }
+  }
+
+  taskStatusText(task: ScheduledTask): string {
+    if (task.running) return '运行中…';
+    if (task.last_status === 'success') return '最近成功';
+    if (task.last_status === 'failed') return '最近失败';
+    return '尚未运行';
+  }
+
+  taskNextRunText(task: ScheduledTask): string {
+    if (!task.enabled) return '已停用';
+    return this.formatTaskTime(task.next_run_at);
+  }
+
+  formatTaskTime(iso: string | null): string {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    const now = new Date();
+    const datePart =
+      date.getFullYear() === now.getFullYear() ? '' : `${date.getFullYear()}-`;
+    return `${datePart}${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+      date.getHours(),
+    )}:${pad(date.getMinutes())}`;
   }
 
   askSuggestion(question: string): void {
@@ -1838,6 +2058,77 @@ export class StockChatComponent implements OnDestroy {
     } catch {
       // The conversation is removed locally regardless; server-side cleanup
       // is best effort.
+    }
+  }
+
+  private async patchScheduledTask(
+    taskId: number,
+    changes: Record<string, unknown>,
+  ): Promise<boolean> {
+    if (this.scheduledTasksLoading) {
+      return false;
+    }
+    this.scheduledTasksLoading = true;
+    try {
+      const response = await fetch(
+        `${this.apiBaseUrl}/agent/scheduled-tasks/${taskId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(changes),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      const body = (await response.json()) as { task?: ScheduledTask };
+      if (body.task) {
+        const updated = body.task;
+        this.scheduledTasks = this.scheduledTasks.map((item) =>
+          item.id === updated.id ? updated : item,
+        );
+      }
+      this.scheduledTasksError = null;
+      return true;
+    } catch (error: unknown) {
+      this.scheduledTasksError =
+        error instanceof Error ? error.message : '定时任务更新失败';
+      return false;
+    } finally {
+      this.scheduledTasksLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  private async loadScheduledTasks(silent = false): Promise<void> {
+    if (!silent) {
+      this.scheduledTasksLoading = true;
+    }
+    try {
+      const response = await fetch(`${this.apiBaseUrl}/agent/scheduled-tasks`);
+      if (!response.ok) {
+        throw new Error(await this.readError(response));
+      }
+      const body = (await response.json()) as { tasks?: unknown };
+      const list = Array.isArray(body.tasks) ? body.tasks : [];
+      this.scheduledTasks = list.filter(
+        (item): item is ScheduledTask =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof (item as ScheduledTask).id === 'number' &&
+          typeof (item as ScheduledTask).title === 'string',
+      );
+      this.scheduledTasksError = null;
+    } catch (error: unknown) {
+      if (!silent) {
+        this.scheduledTasksError =
+          error instanceof Error ? error.message : '定时任务加载失败';
+      }
+    } finally {
+      if (!silent) {
+        this.scheduledTasksLoading = false;
+      }
+      this.cdr.detectChanges();
     }
   }
 

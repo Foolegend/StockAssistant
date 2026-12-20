@@ -25,6 +25,12 @@
  *   POST   /agent/preferences
  *   PATCH  /agent/preferences/:id
  *   DELETE /agent/preferences/:id
+ *   GET    /agent/scheduled-tasks
+ *   POST   /agent/scheduled-tasks
+ *   PATCH  /agent/scheduled-tasks/:id
+ *   DELETE /agent/scheduled-tasks/:id
+ *   POST   /agent/scheduled-tasks/:id/run      (run now)
+ *   GET    /agent/scheduled-tasks/:id/runs     (run history)
  *
  * WebSocket:
  *   /terminal/ws?session=<id>&cols=<n>&rows=<n>
@@ -37,6 +43,12 @@ import { basename, extname, join, resolve, sep } from 'node:path';
 import type { ServerWebSocket } from 'bun';
 import { loadStockExtensions } from '../lib/catalog';
 import { PreferenceStore, type Preference } from './preferences';
+import {
+  computeNextRun,
+  normalizeTaskTime,
+  ScheduledTaskStore,
+  TaskScheduler,
+} from './scheduler';
 import { SessionStore } from './store';
 import {
   clearTranscriptCache,
@@ -131,11 +143,15 @@ interface SocketData {
 const sessions = new Map<string, Session>();
 const store = new SessionStore(dbPath);
 const preferenceStore = new PreferenceStore(dbPath);
+const taskStore = new ScheduledTaskStore(dbPath);
 const MAX_BUFFER = 200_000;
 /** Upper bound for a manually entered session title. */
 const MAX_TITLE_LENGTH = 80;
 /** Upper bound for a stored long-term preference. */
 const MAX_PREFERENCE_LENGTH = 500;
+/** Upper bounds for a scheduled task. */
+const MAX_TASK_TITLE_LENGTH = 80;
+const MAX_TASK_PROMPT_LENGTH = 4000;
 let shuttingDown = false;
 
 /** Skills write their artifacts here; only this tree is exposed over HTTP. */
@@ -600,6 +616,49 @@ function createSession(cols: number, rows: number, title?: string): Session {
   return session;
 }
 
+/**
+ * Registers a session produced by a scheduled task run. The CLI already wrote
+ * its transcript, so opening the session in the UI resumes it like any other.
+ */
+function registerScheduledSession(input: {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  output: string;
+}): void {
+  if (sessions.has(input.id)) return;
+  const session: Session = {
+    id: input.id,
+    title: input.title,
+    createdAt: input.createdAt,
+    updatedAt: input.updatedAt,
+    cols: 120,
+    rows: 40,
+    term: null,
+    proc: null,
+    decoder: new TextDecoder(),
+    buffer: input.output,
+    sockets: new Set(),
+    alive: false,
+    started: true,
+    ready: false,
+    readyProbe: '',
+    readyMarkerSeen: false,
+    pendingInput: [],
+  };
+  sessions.set(input.id, session);
+  store.insert({
+    id: input.id,
+    title: input.title,
+    created_at: input.createdAt,
+    updated_at: input.updatedAt,
+    output: input.output,
+    started: true,
+  });
+  console.log(`scheduled session created: id=${input.id} title=${input.title}`);
+}
+
 function loadPersistedSessions(): void {
   const rows = store.loadAll();
   for (const row of rows) {
@@ -697,6 +756,16 @@ function exportAllSessions(): string {
   return parts.join('\n');
 }
 
+const scheduler = new TaskScheduler({
+  repoRoot,
+  stockRoot,
+  store: taskStore,
+  getPreferences: () => preferencePromptLines(preferenceStore.listEnabled()),
+  onRunFinished: (session) => registerScheduledSession(session),
+  log: (message) => console.log(`[scheduler] ${message}`),
+  timeoutMs: Number(process.env.INVEST_TASK_TIMEOUT_MS) || undefined,
+});
+
 function flushAll(): void {
   for (const session of sessions.values()) {
     if (session.saveTimer) {
@@ -711,9 +780,11 @@ function shutdown(): void {
   if (shuttingDown) return;
   shuttingDown = true;
   try {
+    scheduler.stop();
     flushAll();
     store.close();
     preferenceStore.close();
+    taskStore.close();
   } catch {
     // Best effort on shutdown.
   }
@@ -844,6 +915,132 @@ const server = Bun.serve<SocketData>({
         return preferenceStore.delete(id)
           ? json({ data: { ok: true } })
           : json({ detail: '偏好不存在' }, 404);
+      }
+      return json({ detail: '不支持的请求方法' }, 405);
+    }
+
+    if (url.pathname === '/agent/scheduled-tasks') {
+      if (method === 'GET') {
+        return json({ tasks: scheduler.listTasks() });
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(request);
+        if (!body) return json({ detail: '请求体不是有效的 JSON' }, 400);
+        const title =
+          typeof body['title'] === 'string' ? body['title'].trim() : '';
+        if (!title) return json({ detail: '任务名称不能为空' }, 400);
+        const prompt =
+          typeof body['prompt'] === 'string' ? body['prompt'].trim() : '';
+        if (!prompt) return json({ detail: '任务提示词不能为空' }, 400);
+        const time = normalizeTaskTime(
+          typeof body['time'] === 'string' ? body['time'] : '',
+        );
+        if (!time) return json({ detail: '运行时间格式应为 HH:MM' }, 400);
+        const enabled =
+          typeof body['enabled'] === 'boolean' ? body['enabled'] : true;
+        const task = taskStore.create({
+          title: title.slice(0, MAX_TASK_TITLE_LENGTH),
+          prompt: prompt.slice(0, MAX_TASK_PROMPT_LENGTH),
+          time,
+          enabled,
+          nextRunAt: enabled ? computeNextRun(time).toISOString() : null,
+        });
+        return json({ task: { ...task, running: false } }, 201);
+      }
+      return json({ detail: '不支持的请求方法' }, 405);
+    }
+
+    const taskRunMatch = /^\/agent\/scheduled-tasks\/(\d+)\/run$/.exec(
+      url.pathname,
+    );
+    if (taskRunMatch) {
+      if (method !== 'POST') return json({ detail: '不支持的请求方法' }, 405);
+      const id = Number(taskRunMatch[1]);
+      const task = taskStore.get(id);
+      if (!task) return json({ detail: '定时任务不存在' }, 404);
+      if (scheduler.isRunning(id)) {
+        return json({ detail: '任务正在运行中' }, 409);
+      }
+      const run = scheduler.trigger(id, true);
+      if (!run) return json({ detail: '任务无法启动' }, 409);
+      const updated = taskStore.get(id);
+      return json(
+        {
+          run,
+          task: updated ? { ...updated, running: true } : null,
+        },
+        202,
+      );
+    }
+
+    const taskRunsMatch = /^\/agent\/scheduled-tasks\/(\d+)\/runs$/.exec(
+      url.pathname,
+    );
+    if (taskRunsMatch) {
+      if (method !== 'GET') return json({ detail: '不支持的请求方法' }, 405);
+      const id = Number(taskRunsMatch[1]);
+      if (!taskStore.get(id)) return json({ detail: '定时任务不存在' }, 404);
+      const limit = clamp(Number(url.searchParams.get('limit')) || 20, 1, 100);
+      return json({ runs: taskStore.listRuns(id, limit) });
+    }
+
+    const taskMatch = /^\/agent\/scheduled-tasks\/(\d+)$/.exec(url.pathname);
+    if (taskMatch) {
+      const id = Number(taskMatch[1]);
+      if (method === 'PATCH') {
+        const body = await readJsonBody(request);
+        if (!body) return json({ detail: '请求体不是有效的 JSON' }, 400);
+        const current = taskStore.get(id);
+        if (!current) return json({ detail: '定时任务不存在' }, 404);
+        const changes: {
+          title?: string;
+          prompt?: string;
+          time?: string;
+          enabled?: boolean;
+          next_run_at?: string | null;
+        } = {};
+        if (body['title'] !== undefined) {
+          if (typeof body['title'] !== 'string' || !body['title'].trim()) {
+            return json({ detail: '任务名称不能为空' }, 400);
+          }
+          changes.title = body['title'].trim().slice(0, MAX_TASK_TITLE_LENGTH);
+        }
+        if (body['prompt'] !== undefined) {
+          if (typeof body['prompt'] !== 'string' || !body['prompt'].trim()) {
+            return json({ detail: '任务提示词不能为空' }, 400);
+          }
+          changes.prompt = body['prompt'].trim().slice(0, MAX_TASK_PROMPT_LENGTH);
+        }
+        if (body['time'] !== undefined) {
+          const time = normalizeTaskTime(
+            typeof body['time'] === 'string' ? body['time'] : '',
+          );
+          if (!time) return json({ detail: '运行时间格式应为 HH:MM' }, 400);
+          changes.time = time;
+        }
+        if (typeof body['enabled'] === 'boolean') {
+          changes.enabled = body['enabled'];
+        }
+        const timeChanged =
+          changes.time !== undefined && changes.time !== current.time;
+        const enabledChanged =
+          changes.enabled !== undefined && changes.enabled !== current.enabled;
+        const nextEnabled = changes.enabled ?? current.enabled;
+        if (timeChanged || enabledChanged) {
+          changes.next_run_at = nextEnabled
+            ? computeNextRun(changes.time ?? current.time).toISOString()
+            : null;
+        }
+        const task = taskStore.update(id, changes);
+        if (!task) return json({ detail: '定时任务不存在' }, 404);
+        return json({
+          task: { ...task, running: scheduler.isRunning(id) },
+        });
+      }
+      if (method === 'DELETE') {
+        if (!taskStore.get(id)) return json({ detail: '定时任务不存在' }, 404);
+        taskStore.delete(id);
+        return json({ ok: true });
       }
       return json({ detail: '不支持的请求方法' }, 405);
     }
@@ -1034,6 +1231,7 @@ const server = Bun.serve<SocketData>({
 });
 
 loadPersistedSessions();
+scheduler.start();
 
 console.log(
   `StockAssistant terminal server listening on ws://${server.hostname}:${server.port}/terminal/ws`,
