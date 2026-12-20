@@ -415,7 +415,12 @@
                           >
                           立即运行
                         </button>
-                        @if (task.last_session_id) {
+                        @if (
+                          !task.running &&
+                          task.last_status &&
+                          task.last_status !== 'running' &&
+                          task.last_session_id
+                        ) {
                           <button type="button" (click)="openTaskSession(task)">
                             查看结果
                           </button>

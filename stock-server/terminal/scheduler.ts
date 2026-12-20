@@ -229,8 +229,28 @@ export class ScheduledTaskStore {
       last_status: ScheduledRunStatus;
       last_error: string | null;
       last_session_id: string;
+      next_run_at?: string | null;
     },
   ): void {
+    if (state.next_run_at !== undefined) {
+      this.db
+        .query(
+          `UPDATE scheduled_tasks
+              SET last_run_at = ?, last_status = ?, last_error = ?,
+                  last_session_id = ?, updated_at = ?, next_run_at = ?
+            WHERE id = ?`,
+        )
+        .run(
+          state.last_run_at,
+          state.last_status,
+          state.last_error,
+          state.last_session_id,
+          new Date().toISOString(),
+          state.next_run_at,
+          id,
+        );
+      return;
+    }
     this.db
       .query(
         `UPDATE scheduled_tasks
@@ -503,17 +523,24 @@ export class TaskScheduler {
     const sessionId = crypto.randomUUID();
     const startedAt = new Date().toISOString();
     const run = this.store.createRun(task.id, sessionId, startedAt);
+    // Scheduled runs advance the next due time immediately, so a long-running
+    // run doesn't leave a stale (already past) next_run_at on the UI and the
+    // same occurrence can never be picked up twice.
+    const nextRunAt = manual
+      ? undefined
+      : computeNextRun(task.time, new Date(startedAt)).toISOString();
     this.store.updateRunState(task.id, {
       last_run_at: startedAt,
       last_status: 'running',
       last_error: null,
       last_session_id: sessionId,
+      ...(nextRunAt !== undefined ? { next_run_at: nextRunAt } : {}),
     });
     this.running.add(task.id);
-    void this.execute(task, run, sessionId, startedAt, manual)
+    void this.execute(task, run, sessionId, startedAt)
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        this.finish(task, run, sessionId, startedAt, manual, {
+        this.finish(task, run, sessionId, startedAt, {
           ok: false,
           result: null,
           error: message,
@@ -547,7 +574,6 @@ export class TaskScheduler {
     run: ScheduledTaskRun,
     sessionId: string,
     startedAt: string,
-    manual: boolean,
   ): Promise<void> {
     const title = runSessionTitle(task, new Date(startedAt));
     let outcome: { ok: boolean; result: string | null; error: string | null };
@@ -641,7 +667,7 @@ export class TaskScheduler {
       const message = error instanceof Error ? error.message : String(error);
       outcome = { ok: false, result: null, error: message };
     }
-    this.finish(task, run, sessionId, startedAt, manual, outcome);
+    this.finish(task, run, sessionId, startedAt, outcome);
     this.deps.log?.(
       `scheduled run end: task=${task.id} session=${sessionId} status=${
         outcome.ok ? 'success' : 'failed'
@@ -654,7 +680,6 @@ export class TaskScheduler {
     run: ScheduledTaskRun,
     sessionId: string,
     startedAt: string,
-    manual: boolean,
     outcome: { ok: boolean; result: string | null; error: string | null },
   ): void {
     const finishedAt = new Date().toISOString();
@@ -670,20 +695,12 @@ export class TaskScheduler {
       // Task may have been deleted while running.
     }
     try {
-      const latest = this.store.get(task.id);
-      if (latest) {
-        this.store.updateRunState(task.id, {
-          last_run_at: startedAt,
-          last_status: status,
-          last_error: outcome.error,
-          last_session_id: sessionId,
-        });
-        if (!manual && latest.enabled) {
-          this.store.update(task.id, {
-            next_run_at: computeNextRun(latest.time, new Date(finishedAt)).toISOString(),
-          });
-        }
-      }
+      this.store.updateRunState(task.id, {
+        last_run_at: startedAt,
+        last_status: status,
+        last_error: outcome.error,
+        last_session_id: sessionId,
+      });
     } catch {
       // Best effort; the run record still reflects the outcome.
     }
