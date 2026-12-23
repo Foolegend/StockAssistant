@@ -264,38 +264,69 @@ python -m venv .venv
 **环境要求**
 
 - Node.js 24+（Capacitor CLI 要求；仓库启动脚本自动准备的 Node 26 可用：`export PATH="$HOME/.local/share/stockassistant-node/v26.13.1/bin:$PATH"`）
-- JDK 21
-- Android Studio（或 Android SDK Command-line Tools + 平台 37）
+- JDK 21（需要完整 JDK，包含 `javac`；设置 `JAVA_HOME`）
+- Android SDK：平台 `android-37.0` + build-tools `37.0.0`（工程 `compileSdk = 37`）
+  - 用 Android SDK Command-line Tools 安装：
+    ```bash
+    sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+    ```
+  - 或安装 Android Studio 后用其 SDK Manager 安装对应版本
 
-**首次构建**
+**命令行打 Debug APK（推荐）**
+
+Windows PowerShell：
+
+```powershell
+cd stock-ui
+npm install
+npm run cap:sync
+$env:ANDROID_HOME = "D:\Android\android-sdk"
+$env:JAVA_HOME = "D:\Program Files\java\jdk-21"
+npm run cap:build:android
+```
+
+Linux / macOS：
 
 ```bash
 cd stock-ui
 npm install
-npm run cap:sync        # 构建 Angular 并同步到 android/
-```
-
-然后在 Android Studio 中打开并构建：
-
-```bash
-npm run cap:open
-# 在 Android Studio 里 Build > Build Bundle(s) / APK(s) > Build APK(s)
-```
-
-或者本机已配置 Android SDK 时直接命令行打 Debug APK：
-
-```bash
-export ANDROID_HOME="$HOME/Android/Sdk"   # Windows 用 Gradle 环境变量方式配置
+npm run cap:sync
+export ANDROID_HOME="$HOME/Android/Sdk"
+export JAVA_HOME="$HOME/.local/share/jdk21"
 npm run cap:build:android
-# 输出：stock-ui/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-**App 使用方式**
+输出文件：`stock-ui/android/app/build/outputs/apk/debug/app-debug.apk`（约 5 MB）。  
+也可以 `npm run cap:open` 用 Android Studio 打开工程，再通过 `Build > Build Bundle(s) / APK(s) > Build APK(s)` 构建。
 
-- 首次打开 App 会弹出「服务器连接」，填写电脑后端地址（如 `http://192.168.0.119:8015`）和配对令牌；电脑端可用启动脚本选择 `2` 或 `3` 开放访问，或使用 Tailscale HTTPS 地址
+**构建常见问题**
+
+| 现象 | 处理 |
+|------|------|
+| `未找到 Android SDK` | 设置 `ANDROID_HOME`（Windows 也支持自动探测 `%LOCALAPPDATA%\Android\Sdk`） |
+| `未找到完整 JDK（需要 javac）` | 安装 JDK 21，并把 `JAVA_HOME` 指向 JDK 21；不要用 JDK 8/17，也不要指向只有 JRE 的目录 |
+| Gradle 下载失败 / `zip END header not found` | Gradle wrapper 下载被截断；删除 `~/.gradle/wrapper/dists/gradle-9.8.2-bin/*/gradle-9.8.2-bin.zip` 后重试，或手动把完整的 `gradle-9.8.2-bin.zip` 放入 wrapper 对应 hash 目录 |
+| Windows 下 `gradlew.bat` 无法执行 | 构建脚本已用 shell 兼容 Windows；若仍失败，在 `stock-ui/android` 目录手动执行 `gradlew.bat assembleDebug`（先设置 `JAVA_HOME`/`ANDROID_HOME`） |
+| 改了前端代码后 App 没变化 | 重新执行 `npm run cap:sync` 再打包 |
+
+**安装到手机**
+
+1. **启动电脑后端并开放局域网**：`bash start_all.sh`（Windows 用 `.\start_all.ps1`）启动时选择 `2`（仅手机/局域网）或 `3`（两者都可），记下打印的局域网地址，例如 `http://192.168.0.119:8015`。
+2. **获取 APK**（任选一种）：
+   - **USB 调试安装**：手机开启 USB 调试并连电脑，执行 `adb install -r stock-ui/android/app/build/outputs/apk/debug/app-debug.apk`。
+   - **通过后端下载**：把 APK 复制到 `out/apk/StockAssistant-debug.apk`，手机浏览器打开
+     `http://电脑IP:8015/files/out/apk/StockAssistant-debug.apk?token=<配对令牌>`
+     （令牌在 `stock-server/data/terminal-token.txt`，或在电脑浏览器顶部「连接」中复制）。
+   - 也可以用数据线、微信/QQ 文件传输等方式把 APK 传到手机。
+3. **手机上安装**：打开 APK，按提示允许「安装未知应用」后安装。
+4. **连接后端**：首次打开 App 会弹出「服务器连接」，填写电脑局域网地址（如 `http://192.168.0.119:8015`）和配对令牌；电脑和手机需在同一 Wi-Fi，若连不上检查电脑防火墙是否允许 8015 端口。也可使用 Tailscale HTTPS 地址远程访问。
+
+**说明**
+
 - Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入），并替换了应用图标与启动页
 - WebView 资源在 `npm run cap:sync` 时自动复制；`android/app/src/main/assets/public` 和 `capacitor.config.json` 已在 `.gitignore`
-- Debug APK 仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
+- Debug APK 使用默认 debug 签名，仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
+- 要求 Android 8.0+（`minSdk 26`）；App 需要能访问电脑上的后端服务
 
 ## 🎤 离线语音输入
 
