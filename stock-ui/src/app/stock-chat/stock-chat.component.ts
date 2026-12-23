@@ -17,6 +17,11 @@ import {
 } from '../extensions/capabilities.types';
 import { CapabilitiesDialogComponent } from '../extensions/capabilities-dialog.component';
 import {
+  checkForAppUpdate,
+  installNativeUpdate,
+  type PendingAppUpdate,
+} from '../shared/app-updater';
+import {
   apiFetch,
   clearServerConfig,
   ensureServerAuth,
@@ -231,6 +236,13 @@ export class StockChatComponent implements OnDestroy {
   connectionError: string | null = null;
   connectionUrls: string[] = [];
   connectionListenHost: string | null = null;
+
+  /** Native APK update prompt state. */
+  pendingUpdate: PendingAppUpdate | null = null;
+  updateOpen = false;
+  updateInstalling = false;
+  updateMessage: string | null = null;
+  updateError: string | null = null;
   activeSessionId: string | null = null;
   /** True shows the raw PTY terminal instead of the structured transcript. */
   showRawTerminal = false;
@@ -333,6 +345,7 @@ export class StockChatComponent implements OnDestroy {
       this.cdr.markForCheck();
       return;
     }
+    void this.checkAppUpdate();
     await this.loadTerminalSessions();
     this.cdr.markForCheck();
   }
@@ -433,6 +446,58 @@ export class StockChatComponent implements OnDestroy {
       this.connectionError = '复制失败，请手动选择复制';
     }
     this.cdr.markForCheck();
+  }
+
+  private async checkAppUpdate(): Promise<void> {
+    if (!this.isNativeApp) return;
+    try {
+      const update = await checkForAppUpdate();
+      if (!update) return;
+      this.pendingUpdate = update;
+      this.updateOpen = true;
+      this.updateMessage = null;
+      this.updateError = null;
+      this.cdr.markForCheck();
+    } catch {
+      // Update checks are best-effort and must not interrupt normal usage.
+    }
+  }
+
+  async installAppUpdate(): Promise<void> {
+    if (!this.pendingUpdate || this.updateInstalling) return;
+    this.updateInstalling = true;
+    this.updateError = null;
+    this.updateMessage = null;
+    this.cdr.markForCheck();
+    try {
+      await installNativeUpdate(
+        this.pendingUpdate.downloadUrl,
+        this.pendingUpdate.versionName,
+      );
+      this.updateMessage =
+        '已开始下载新版本，完成后会弹出系统安装界面，请点击「安装」。';
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : String(error ?? '');
+      this.updateError =
+        message || '启动更新失败，请检查服务端连接后重试';
+    } finally {
+      this.updateInstalling = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  dismissUpdate(): void {
+    if (this.updateInstalling) return;
+    this.updateOpen = false;
+    this.updateError = null;
+    this.updateMessage = null;
+    this.cdr.markForCheck();
+  }
+
+  formatUpdateSize(bytes?: number): string {
+    if (!bytes || bytes <= 0) return '';
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   /** Switches between the structured transcript and the raw PTY terminal. */

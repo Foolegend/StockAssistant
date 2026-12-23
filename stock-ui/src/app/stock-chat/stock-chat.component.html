@@ -613,6 +613,63 @@
         </div>
       }
 
+      @if (updateOpen && pendingUpdate) {
+        <div
+          class="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="发现新版本"
+          >
+          <div class="modal connection-modal" (click)="$event.stopPropagation()">
+            <header class="modal-header">
+              <div>
+                <h2>发现新版本</h2>
+                <p>服务端已有新的 Android 安装包，更新后即可使用最新功能。</p>
+              </div>
+              <button
+                class="modal-close"
+                type="button"
+                (click)="dismissUpdate()"
+                aria-label="关闭"
+                >
+                ✕
+              </button>
+            </header>
+            @if (updateError) {
+              <div class="modal-error" role="alert">{{ updateError }}</div>
+            }
+            @if (updateMessage) {
+              <p class="modal-hint" role="status">{{ updateMessage }}</p>
+            }
+            <p class="modal-hint">
+              当前版本 {{ pendingUpdate.currentVersionName }} → 新版本
+              {{ pendingUpdate.versionName }}
+              @if (formatUpdateSize(pendingUpdate.size)) {
+                （约 {{ formatUpdateSize(pendingUpdate.size) }}）
+              }
+            </p>
+            <div class="connection-actions">
+              <button
+                type="button"
+                class="preference-add"
+                [disabled]="updateInstalling"
+                (click)="installAppUpdate()"
+                >
+                {{ updateInstalling ? '正在准备下载…' : '立即下载并安装' }}
+              </button>
+              <button
+                type="button"
+                class="connection-reset"
+                [disabled]="updateInstalling"
+                (click)="dismissUpdate()"
+                >
+                稍后
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
       @if (connectionOpen) {
         <div
           class="modal-backdrop"

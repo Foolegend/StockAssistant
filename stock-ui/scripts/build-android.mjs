@@ -1,6 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { delimiter, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
 
 const root = process.cwd();
 const androidDir = join(root, 'android');
@@ -62,24 +70,71 @@ if (!javaHome) {
 const gradlew = process.platform === 'win32'
   ? join(androidDir, 'gradlew.bat')
   : join(androidDir, 'gradlew');
-const result = spawnSync(gradlew, ['assembleDebug'], {
-  cwd: androidDir,
-  stdio: 'inherit',
-  shell: process.platform === 'win32',
-  env: {
-    ...process.env,
-    JAVA_HOME: javaHome,
-    PATH: `${join(javaHome, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
-    ANDROID_HOME: sdk,
-    ANDROID_SDK_ROOT: sdk,
+
+// Every command-line build gets a monotonically increasing versionCode
+// (seconds since 2020-01-01) so the installed app can detect a newer APK.
+const now = new Date();
+const versionCode = Math.floor(
+  (now.getTime() - Date.UTC(2020, 0, 1)) / 1000,
+);
+const pad = (value) => String(value).padStart(2, '0');
+const versionName = `1.0.${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(
+  now.getDate(),
+)}.${pad(now.getHours())}${pad(now.getMinutes())}`;
+
+const result = spawnSync(
+  gradlew,
+  [
+    'assembleDebug',
+    `-PstockVersionCode=${versionCode}`,
+    `-PstockVersionName=${versionName}`,
+  ],
+  {
+    cwd: androidDir,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+    env: {
+      ...process.env,
+      JAVA_HOME: javaHome,
+      PATH: `${join(javaHome, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
+      ANDROID_HOME: sdk,
+      ANDROID_SDK_ROOT: sdk,
+    },
   },
-});
+);
 if (result.error) {
   console.error(`Gradle 启动失败: ${result.error.message}`);
 }
 if (result.status === 0) {
-  console.log(
-    `\nDebug APK: ${join(androidDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')}`,
+  const apkPath = join(
+    androidDir,
+    'app',
+    'build',
+    'outputs',
+    'apk',
+    'debug',
+    'app-debug.apk',
   );
+  const repoRoot = resolve(root, '..');
+  const outApkDir = join(repoRoot, 'out', 'apk');
+  const publishedApk = join(outApkDir, 'StockAssistant-debug.apk');
+  const metaPath = join(outApkDir, 'StockAssistant-update.json');
+  mkdirSync(outApkDir, { recursive: true });
+  copyFileSync(apkPath, publishedApk);
+  const bytes = readFileSync(publishedApk);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = {
+    versionCode,
+    versionName,
+    apkPath: 'out/apk/StockAssistant-debug.apk',
+    size: statSync(publishedApk).size,
+    sha256,
+    builtAt: now.toISOString(),
+  };
+  writeFileSync(metaPath, JSON.stringify(meta, null, 2) + '\n', 'utf8');
+  console.log(`\nDebug APK: ${apkPath}`);
+  console.log(`已发布更新包: ${publishedApk}`);
+  console.log(`更新元数据: ${metaPath}`);
+  console.log(`版本: ${versionName} (versionCode=${versionCode})`);
 }
 process.exit(result.status ?? 1);

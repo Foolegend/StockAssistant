@@ -69,6 +69,7 @@ HTTP 接口：
 | GET | `/sessions/{id}/transcript` | 会话的完整结构化转写（轮次 / 思考 / 工具调用 / 结论） |
 | GET | `/sessions/{id}/transcript/stream` | 同上，但以 SSE 推送，转写变化即下发 |
 | GET | `/catalog` | 扩展清单：`.stock` 下的 agent / 技能 / 命令 / MCP / hook |
+| GET | `/app/update` | Android App 最新更新元数据（versionCode / versionName / APK 地址，需配对令牌） |
 | GET | `/speech/status` | 离线语音识别是否可用（模型与依赖检查） |
 | POST | `/speech/transcribe` | 请求体为 16-bit 单声道 WAV，返回本地转写文本 `{"text": "..."}` |
 | GET | `/agent/preferences` | 长期偏好列表 |
@@ -297,7 +298,12 @@ npm run cap:build:android
 ```
 
 输出文件：`stock-ui/android/app/build/outputs/apk/debug/app-debug.apk`（约 5 MB）。  
-也可以 `npm run cap:open` 用 Android Studio 打开工程，再通过 `Build > Build Bundle(s) / APK(s) > Build APK(s)` 构建。
+`npm run cap:build:android` 还会自动生成递增的 `versionCode` / `versionName`，并把构建结果发布到：
+
+- `out/apk/StockAssistant-debug.apk`（供 App 下载更新 / 浏览器下载）
+- `out/apk/StockAssistant-update.json`（供后端 `/app/update` 返回版本信息）
+
+也可以 `npm run cap:open` 用 Android Studio 打开工程，再通过 `Build > Build Bundle(s) / APK(s) > Build APK(s)` 构建（Android Studio 构建不会自动递增版本号，也不写更新元数据，正式发布更新请用命令行脚本）。
 
 **构建常见问题**
 
@@ -321,9 +327,17 @@ npm run cap:build:android
 3. **手机上安装**：打开 APK，按提示允许「安装未知应用」后安装。
 4. **连接后端**：首次打开 App 会弹出「服务器连接」，填写电脑局域网地址（如 `http://192.168.0.119:8015`）和配对令牌；电脑和手机需在同一 Wi-Fi，若连不上检查电脑防火墙是否允许 8015 端口。也可使用 Tailscale HTTPS 地址远程访问。
 
+**应用内自动更新**
+
+1. 在电脑上重新执行 `npm run cap:build:android`。脚本会自动提升版本号并更新 `out/apk/StockAssistant-debug.apk` 与 `out/apk/StockAssistant-update.json`（后端无需重启，每次请求实时读取元数据）。
+2. 手机上重新打开 App（或杀掉后台后重开）。App 会在连上后端后请求 `GET /app/update`，发现服务端 `versionCode` 更大时弹出「发现新版本」。
+3. 点击「立即下载并安装」，App 会通过系统 DownloadManager 下载 APK，下载完成后自动拉起系统安装界面，点击「安装」即可覆盖升级。
+4. 首次更新时 Android 会跳转到「安装未知应用」设置页：打开允许后返回 App，再点一次「立即下载并安装」即可。
+5. 更新要求新旧 APK 使用同一签名（同一台电脑的 `~/.android/debug.keystore`）；换电脑打包会导致签名不一致，需要先卸载旧版再安装。自动更新只对 Android App 生效，浏览器 PWA 仍走页面刷新 / Service Worker。
+
 **说明**
 
-- Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入），并替换了应用图标与启动页
+- Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入）与 `REQUEST_INSTALL_PACKAGES` 权限（应用内更新），并替换了应用图标与启动页
 - WebView 资源在 `npm run cap:sync` 时自动复制；`android/app/src/main/assets/public` 和 `capacitor.config.json` 已在 `.gitignore`
 - Debug APK 使用默认 debug 签名，仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
 - 要求 Android 8.0+（`minSdk 26`）；App 需要能访问电脑上的后端服务

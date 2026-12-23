@@ -7,14 +7,19 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// scripts/build-android.mjs 会传入递增的 versionCode / versionName，
+// 让已安装的 App 能检测到服务端的新版本 APK。
+def appVersionCode = (project.findProperty("stockVersionCode") ?: "1").toString().toInteger()
+def appVersionName = (project.findProperty("stockVersionName") ?: "1.0").toString()
+
 android {
     namespace = "com.stockassistant.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.stockassistant.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

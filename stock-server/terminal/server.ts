@@ -19,6 +19,7 @@
  *   GET    /sessions/:id/transcript
  *   GET    /sessions/:id/transcript/stream   (SSE, live transcript)
  *   GET    /files/<repo-relative path>        (artifacts under out/)
+ *   GET    /app/update                        (latest Android APK update metadata)
  *   GET    /speech/status                     (offline voice input availability)
  *   POST   /speech/transcribe                 (WAV body -> local SenseVoice transcript)
  *   GET    /agent/preferences
@@ -345,6 +346,7 @@ const ARTIFACT_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.xls': 'application/vnd.ms-excel',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 /**
@@ -387,6 +389,42 @@ function artifactResponse(rawPath: string): Response {
       'Content-Disposition': disposition,
       'Cache-Control': 'no-cache',
     }),
+  });
+}
+
+/**
+ * Latest Android APK metadata written by `npm run cap:build:android`.
+ * The APK itself is served through `/files/out/...`; the app compares
+ * `versionCode` with its own package version and offers an in-app update.
+ */
+function updateResponse(): Response {
+  const metaPath = join(ARTIFACT_ROOT, 'apk', 'StockAssistant-update.json');
+  let meta: Record<string, unknown>;
+  try {
+    meta = JSON.parse(readFileSync(metaPath, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return json({ detail: '服务端尚未构建 APK 更新包' }, 404);
+  }
+  const versionCode = Number(meta.versionCode);
+  const apkPath = typeof meta.apkPath === 'string'
+    ? meta.apkPath.replace(/\\/g, '/')
+    : '';
+  const target = resolve(repoRoot, apkPath);
+  const safePath =
+    apkPath.startsWith('out/') && target.startsWith(ARTIFACT_ROOT + sep);
+  if (!Number.isFinite(versionCode) || !safePath || !existsSync(target)) {
+    return json({ detail: 'APK 更新包信息无效或文件不存在' }, 404);
+  }
+  return json({
+    ok: true,
+    versionCode,
+    versionName:
+      typeof meta.versionName === 'string' ? meta.versionName : String(versionCode),
+    apkPath,
+    apkUrl: `/files/${apkPath}`,
+    size: typeof meta.size === 'number' ? meta.size : statSync(target).size,
+    sha256: typeof meta.sha256 === 'string' ? meta.sha256 : null,
+    builtAt: typeof meta.builtAt === 'string' ? meta.builtAt : null,
   });
 }
 
@@ -1104,6 +1142,11 @@ const server = Bun.serve<SocketData>({
     // Generated skill artifacts (charts, spreadsheets) for the web UI.
     if (method === 'GET' && url.pathname.startsWith('/files/')) {
       return artifactResponse(url.pathname.slice('/files/'.length));
+    }
+
+    // Android APK update metadata for the native app.
+    if (method === 'GET' && url.pathname === '/app/update') {
+      return updateResponse();
     }
 
     // The extension catalog: agents, skills, commands, MCP servers and hooks
