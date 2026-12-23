@@ -338,6 +338,7 @@ npm run cap:build:android
 **说明**
 
 - Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入）与 `REQUEST_INSTALL_PACKAGES` 权限（应用内更新），并替换了应用图标与启动页
+- 已适配 edge-to-edge 安全区域（`SystemBars.insetsHandling = css`），手机顶部菜单按钮、侧栏和输入区不会被状态栏/手势栏遮挡
 - WebView 资源在 `npm run cap:sync` 时自动复制；`android/app/src/main/assets/public` 和 `capacitor.config.json` 已在 `.gitignore`
 - Debug APK 使用默认 debug 签名，仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
 - 要求 Android 8.0+（`minSdk 26`）；App 需要能访问电脑上的后端服务

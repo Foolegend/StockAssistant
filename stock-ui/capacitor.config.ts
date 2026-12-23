@@ -14,6 +14,13 @@ const config: CapacitorConfig = {
   android: {
     allowMixedContent: true,
   },
+  plugins: {
+    // MainActivity applies system-bar insets itself so the WebView is padded
+    // reliably on every Android WebView version; avoid double handling here.
+    SystemBars: {
+      insetsHandling: 'disable',
+    },
+  },
 };
 
 export default config;
