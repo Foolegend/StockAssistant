@@ -83,12 +83,16 @@ npm run cap:build:android
 2. 手机上重新打开 App（或杀掉后台后重开）。App 会在连上后端后请求 `GET /app/update`，发现服务端 `versionCode` 更大时弹出「发现新版本」。
 3. 点击「立即下载并安装」，App 会通过系统 DownloadManager 下载 APK，下载完成后自动拉起系统安装界面，点击「安装」即可覆盖升级。
 4. 首次更新时 Android 会跳转到「安装未知应用」设置页：打开允许后返回 App，再点一次「立即下载并安装」即可。
-5. 更新要求新旧 APK 使用同一签名（同一台电脑的 `~/.android/debug.keystore`）；换电脑打包会导致签名不一致，需要先卸载旧版再安装。自动更新只对 Android App 生效，浏览器 PWA 仍走页面刷新 / Service Worker。
+5. 更新要求新旧 APK 使用同一签名。构建脚本默认优先使用固定签名：`~/.stockassistant/android/stockassistant.keystore`，凭据在同目录的 `keystore.properties`（均在仓库外，不会提交到 git）。签名私钥不会自动同步到其他机器，需要在其他机器上手动放置同一份文件（整个目录复制到相同的 `~/.stockassistant/android/` 路径，Windows 为 `%USERPROFILE%\.stockassistant\android\`）：
+   ```bash
+   scp -r ~/.stockassistant/android user@other-machine:~/.stockassistant/
+   ```
+   `keystore.properties` 里的 `storeFile` 使用相对路径，因此目录放到相同位置即可生效。注意妥善备份，丢失私钥后已安装的 App 将无法再覆盖升级。若换机器时未放置该目录，会回退到默认 debug 签名，此时与之前固定签名的包无法覆盖安装。首次切换到固定签名前安装的旧版需要先卸载一次。自动更新只对 Android App 生效，浏览器 PWA 仍走页面刷新 / Service Worker。
 
 ## 说明
 
-- Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入）与 `REQUEST_INSTALL_PACKAGES` 权限（应用内更新），并替换了应用图标与启动页
+- Android 工程已开启 `http` scheme 与明文 HTTP（用于局域网后端）、已声明 `RECORD_AUDIO` 权限（语音输入）、`REQUEST_INSTALL_PACKAGES` 权限（应用内更新）与 `ACCESS_LOCAL_NETWORK` 权限（Android 17+ 访问局域网地址），并替换了应用图标与启动页
 - 已适配 edge-to-edge 安全区域：`MainActivity` 用 `WindowInsetsCompat` 原生给根视图加系统栏 padding（`SystemBars.insetsHandling = disable` 避免重复处理），同时 CSS 使用 `env/var(--safe-area-inset-*)` 兜底，手机顶部菜单按钮、侧栏和输入区不会被状态栏/手势栏遮挡
 - WebView 资源在 `npm run cap:sync` 时自动复制；`android/app/src/main/assets/public` 和 `capacitor.config.json` 已在 `.gitignore`
-- Debug APK 使用默认 debug 签名，仅用于自用测试；正式分发需配置签名 keystore 后执行 `assembleRelease`
+- Debug APK 优先使用固定签名 keystore（`~/.stockassistant/android/keystore.properties` 配置），仅用于自用测试；未配置时回退默认 debug 签名。正式分发需配置签名 keystore 后执行 `assembleRelease`
 - 要求 Android 8.0+（`minSdk 26`）；App 需要能访问电脑上的后端服务

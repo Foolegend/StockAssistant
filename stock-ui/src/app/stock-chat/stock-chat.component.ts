@@ -31,6 +31,7 @@ import {
   isNativePlatform,
   setServerConfig,
 } from '../shared/server-config';
+import { ensureLocalNetworkPermission } from '../shared/local-network';
 import { TerminalComponent } from '../terminal/terminal.component';
 import { TranscriptComponent } from '../transcript/transcript.component';
 
@@ -348,6 +349,18 @@ export class StockChatComponent implements OnDestroy {
       this.cdr.markForCheck();
       return;
     }
+    const baseUrl = getApiBaseUrl();
+    if (isNativePlatform() && baseUrl) {
+      const granted = await ensureLocalNetworkPermission(baseUrl);
+      if (!granted) {
+        this.connectionUrl = baseUrl;
+        this.connectionError =
+          '需要授予「局域网访问」权限才能连接局域网服务器，请重新测试并允许权限';
+        this.connectionOpen = true;
+        this.cdr.markForCheck();
+        return;
+      }
+    }
     void this.checkAppUpdate();
     await this.loadTerminalSessions();
     this.cdr.markForCheck();
@@ -446,6 +459,17 @@ export class StockChatComponent implements OnDestroy {
     const base = rawUrl.replace(/\/+$/, '');
     this.connectionTesting = true;
     this.cdr.markForCheck();
+    const granted = await ensureLocalNetworkPermission(base);
+    if (!granted) {
+      this.connectionTestResult = {
+        ok: false,
+        message:
+          '未授予「局域网访问」权限，无法连接局域网地址。请在系统设置中允许本应用的局域网访问后重试，或改用外网地址。',
+      };
+      this.connectionTesting = false;
+      this.cdr.markForCheck();
+      return;
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
@@ -520,7 +544,7 @@ export class StockChatComponent implements OnDestroy {
     }
   }
 
-  saveConnection(): void {
+  async saveConnection(): Promise<void> {
     const url = this.connectionUrl.trim();
     const token = this.connectionToken.trim();
     if (!/^https?:\/\//i.test(url)) {
@@ -530,6 +554,13 @@ export class StockChatComponent implements OnDestroy {
     }
     if (!token) {
       this.connectionError = '请填写配对令牌';
+      this.cdr.markForCheck();
+      return;
+    }
+    const granted = await ensureLocalNetworkPermission(url);
+    if (!granted) {
+      this.connectionError =
+        '未授予「局域网访问」权限，无法保存局域网地址。请在系统设置中允许本应用的局域网访问后重试。';
       this.cdr.markForCheck();
       return;
     }

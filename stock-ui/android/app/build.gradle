@@ -12,6 +12,33 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 def appVersionCode = (project.findProperty("stockVersionCode") ?: "1").toString().toInteger()
 def appVersionName = (project.findProperty("stockVersionName") ?: "1.0").toString()
 
+// 固定签名：复用同一套 keystore，保证每次打包证书一致，可覆盖安装 / App 内自动更新。
+// 凭据放在仓库外（~/.stockassistant/android/keystore.properties），不提交到 git。
+def fixedSigning = null
+def fixedSigningPropsFile = new File(
+    System.getProperty("user.home"),
+    ".stockassistant/android/keystore.properties"
+)
+if (fixedSigningPropsFile.exists()) {
+    def signingProps = new Properties()
+    fixedSigningPropsFile.withInputStream { signingProps.load(it) }
+    def rawStoreFile = signingProps["storeFile"]
+    def fixedStoreFile = null
+    if (rawStoreFile != null && rawStoreFile.trim()) {
+        fixedStoreFile = new File(rawStoreFile.trim())
+        // 相对路径以 keystore.properties 所在目录为准，方便整个目录复制到其他机器。
+        if (!fixedStoreFile.absolute) {
+            fixedStoreFile = new File(fixedSigningPropsFile.parentFile, rawStoreFile.trim())
+        }
+    }
+    if (fixedStoreFile != null && fixedStoreFile.exists()) {
+        signingProps["storeFile"] = fixedStoreFile.absolutePath
+        fixedSigning = signingProps
+    } else {
+        logger.warn("固定签名 keystore 不存在，回退到默认 debug 签名: ${rawStoreFile}")
+    }
+}
+
 android {
     namespace = "com.stockassistant.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -27,10 +54,28 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (fixedSigning != null) {
+            stock {
+                storeFile file(fixedSigning["storeFile"])
+                storePassword fixedSigning["storePassword"]
+                keyAlias fixedSigning["keyAlias"]
+                keyPassword fixedSigning["keyPassword"]
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (fixedSigning != null) {
+                signingConfig signingConfigs.stock
+            }
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (fixedSigning != null) {
+                signingConfig signingConfigs.stock
+            }
         }
     }
 }
