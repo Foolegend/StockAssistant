@@ -60,6 +60,42 @@ confirm_auto_install() {
     [[ -z "$answer" || "${answer,,}" =~ ^(y|yes|是|1)$ ]]
 }
 
+download_to_stdout() {
+    local url="$1"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 10 --max-time 60 "$url"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO- --timeout=60 "$url"
+    else
+        return 1
+    fi
+}
+
+# 直接从官方软件源 pkgs.tailscale.com 安装，避免依赖时常不可达的 tailscale.com/install.sh
+install_tailscale_apt() {
+    local sudo_cmd="$1"
+    local distro="${ID:-}"
+    local codename="${VERSION_CODENAME:-}"
+    case "$distro" in
+        ubuntu|debian) ;;
+        *) return 1 ;;
+    esac
+    [[ -n "$codename" ]] || return 1
+    local repo_url="https://pkgs.tailscale.com/stable/$distro"
+    local key_url="$repo_url/$codename.noarmor.gpg"
+    local list_url="$repo_url/$codename.tailscale-keyring.list"
+    echo "📦 正在安装 Tailscale（官方源 $repo_url）..."
+    if ! download_to_stdout "$key_url" | $sudo_cmd tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null; then
+        echo "⚠️  无法从官方源下载密钥：$key_url" >&2
+        return 1
+    fi
+    if ! download_to_stdout "$list_url" | $sudo_cmd tee /etc/apt/sources.list.d/tailscale.list >/dev/null; then
+        echo "⚠️  无法从官方源下载软件源配置：$list_url" >&2
+        return 1
+    fi
+    $sudo_cmd apt-get update && $sudo_cmd apt-get install -y tailscale
+}
+
 install_tailscale() {
     confirm_auto_install || return 1
     case "$OS" in
@@ -73,14 +109,32 @@ install_tailscale() {
                     return 1
                 fi
             fi
-            if command -v curl >/dev/null 2>&1; then
-                echo "📦 正在安装 Tailscale（官方脚本，需要管理员权限）..."
-                curl -fsSL https://tailscale.com/install.sh | $sudo_cmd sh || return 1
-            elif command -v wget >/dev/null 2>&1; then
-                echo "📦 正在安装 Tailscale（官方脚本，需要管理员权限）..."
-                wget -qO- https://tailscale.com/install.sh | $sudo_cmd sh || return 1
-            else
-                echo "缺少 curl/wget，无法自动安装；请参考 https://tailscale.com/download/linux" >&2
+            if [[ -r /etc/os-release ]]; then
+                # shellcheck disable=SC1091
+                . /etc/os-release
+            fi
+            local installed=false
+            if command -v apt-get >/dev/null 2>&1 && install_tailscale_apt "$sudo_cmd"; then
+                installed=true
+            fi
+            if [[ "$installed" != true ]]; then
+                if command -v curl >/dev/null 2>&1; then
+                    echo "📦 正在安装 Tailscale（官方脚本，需要管理员权限）..."
+                    if curl -fsSL --connect-timeout 10 --max-time 60 https://tailscale.com/install.sh | $sudo_cmd sh; then
+                        installed=true
+                    fi
+                elif command -v wget >/dev/null 2>&1; then
+                    echo "📦 正在安装 Tailscale（官方脚本，需要管理员权限）..."
+                    if wget -qO- --timeout=60 https://tailscale.com/install.sh | $sudo_cmd sh; then
+                        installed=true
+                    fi
+                else
+                    echo "缺少 curl/wget，无法自动安装；请参考 https://tailscale.com/download/linux" >&2
+                    return 1
+                fi
+            fi
+            if [[ "$installed" != true ]]; then
+                echo "自动安装 Tailscale 失败，请参考 https://tailscale.com/download/linux 手动安装。" >&2
                 return 1
             fi
             ;;
