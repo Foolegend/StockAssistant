@@ -672,29 +672,51 @@
 }
 
 
-.composer textarea {
+.composer-field {
+  position: relative;
+  display: flex;
   flex: 1;
-  min-height: 42px;
-  max-height: 180px;
-  padding: 11px 13px;
-  resize: vertical;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 4px;
   border: 1px solid #dbe3ec;
   border-radius: 10px;
+  background: #fff;
+}
+
+.composer-field:focus-within {
+  border-color: #96b1d3;
+  box-shadow: 0 0 0 3px rgba(70, 116, 174, 0.09);
+}
+
+.composer-field.voice-active {
+  border-color: #c08574;
+  background: #fffaf8;
+}
+
+.composer-field.voice-active textarea {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.composer-field textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 180px;
+  padding: 10px 8px;
+  resize: vertical;
+  border: 0;
   outline: 0;
   color: #25364a;
-  background: #fff;
+  background: transparent;
   font: inherit;
   font-size: 13px;
   line-height: 1.6;
 }
 
-.composer textarea::placeholder {
+.composer-field textarea::placeholder {
   color: #9aa6b5;
-}
-
-.composer textarea:focus {
-  border-color: #96b1d3;
-  box-shadow: 0 0 0 3px rgba(70, 116, 174, 0.09);
 }
 
 .composer-actions {
@@ -712,38 +734,37 @@
   cursor: pointer;
 }
 
-.mic {
-  display: inline-flex;
+.voice-bar {
+  position: absolute;
+  inset: 4px;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 1px solid #d5e1ee;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 6px;
   color: #40536a;
-  background: #fff;
+  background: #fffaf8;
+  font-size: 13px;
 }
 
-.mic:hover:not(:disabled) {
-  border-color: #aec4dd;
-  background: #f3f7fc;
+.voice-bar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.mic.unavailable {
-  color: #9aa6b5;
-  border-style: dashed;
-}
-
-.mic.recording {
-  border-color: #c08574;
-  color: #8a493c;
-  background: #fdf1ed;
-}
-
-.mic.recording:hover:not(:disabled) {
-  border-color: #b27360;
-  background: #fae6df;
+.voice-bar-clock {
+  flex: none;
+  color: #a06a2c;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .mic-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -1030,15 +1051,22 @@
     padding: 10px 13px 12px;
   }
 
-  .composer textarea {
+  .composer-field {
     flex: 1 1 100%;
     order: 2;
-    width: 100%;
-    min-height: 44px;
+  }
+
+  .composer-field textarea {
+    min-height: 40px;
     max-height: 120px;
-    padding: 10px 12px;
+    padding: 9px 6px;
     font-size: 14px;
     resize: none;
+  }
+
+  .voice-bar {
+    padding: 0 8px;
+    font-size: 14px;
   }
 
   .composer-actions {

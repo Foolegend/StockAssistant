@@ -23,6 +23,7 @@ import {
   apiFetch,
   buildWsUrl,
   getApiBaseUrl,
+  isNativePlatform,
   withAuthQuery,
 } from '../shared/server-config';
 import { VoiceRecorder } from '../shared/voice-recorder';
@@ -226,14 +227,13 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   private slashQuery = '';
 
   /** Offline voice input state. */
+  voiceHolding = false;
   voiceRecording = false;
   voiceTranscribing = false;
   voiceElapsed = 0;
   voiceError: string | null = null;
   /** null until the backend has reported whether offline STT is available. */
   voiceAvailable: boolean | null = null;
-  /** True while the model has not been downloaded yet (first use downloads it). */
-  voiceNeedsDownload = false;
   voiceDownloading = false;
   voiceDownloadPercent: number | null = null;
   private voiceUnavailableDetail = '';
@@ -242,6 +242,10 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   private voiceAbort?: AbortController;
   private voiceStatusTimer?: ReturnType<typeof setInterval>;
   private voiceStatusPolling = false;
+  private voiceHoldTimer?: ReturnType<typeof setTimeout>;
+  private voiceHoldEventCleanup?: () => void;
+  private voiceHoldActive = false;
+  private voiceHoldReleased = false;
 
   private source?: EventSource;
   private socket?: WebSocket;
@@ -285,26 +289,11 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     return '语音';
   }
 
-  get voiceButtonTitle(): string {
-    if (this.voiceAvailable === false) {
-      return `离线语音不可用：${this.voiceUnavailableDetail}`;
-    }
-    if (this.voiceRecording) return '点击结束录音并转写为文字';
-    if (this.voiceTranscribing) {
-      if (this.voiceDownloading) {
-        return this.voiceDownloadPercent !== null
-          ? `首次使用：正在下载离线语音模型 ${this.voiceDownloadPercent}%`
-          : '首次使用：正在下载离线语音模型…';
-      }
-      return '正在本地转写录音…';
-    }
-    if (this.voiceNeedsDownload) {
-      return '首次使用时会自动下载离线语音模型，之后可完全离线使用';
-    }
-    return '离线语音输入：点击开始录音，再次点击结束并转写';
+  get voiceActive(): boolean {
+    return this.voiceHolding || this.voiceRecording || this.voiceTranscribing;
   }
 
-  private get voiceClock(): string {
+  get voiceClock(): string {
     const seconds = Math.max(0, this.voiceElapsed);
     const minutes = Math.floor(seconds / 60);
     return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
@@ -812,9 +801,29 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     }
 
     if (event.key === 'Enter' && !event.shiftKey) {
+      if (this.enterInsertsNewline) return;
       event.preventDefault();
       void this.send();
     }
+  }
+
+  /** 手机/APK 上 Enter 换行；桌面网页保留 Enter 发送、Shift+Enter 换行。 */
+  private get enterInsertsNewline(): boolean {
+    if (isNativePlatform()) return true;
+    try {
+      return (
+        window.matchMedia('(pointer: coarse)').matches &&
+        navigator.maxTouchPoints > 0
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  get composerTitle(): string {
+    return this.enterInsertsNewline
+      ? '长按输入框可语音输入；Enter 换行；/ 开头可用技能与命令'
+      : '长按输入框可语音输入；Shift+Enter 换行；/ 开头可用技能与命令';
   }
 
   /** Shows the slash-command menu once the composer starts with "/". */
@@ -1011,7 +1020,6 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
       typeof payload.detail === 'string'
         ? payload.detail
         : '未配置离线语音识别';
-    this.voiceNeedsDownload = payload.needs_download === true;
     this.voiceDownloading = payload.downloading === true;
     this.voiceDownloadPercent =
       typeof payload.progress?.percent === 'number'
@@ -1040,13 +1048,89 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     this.voiceStatusPolling = false;
   }
 
-  async toggleVoice(): Promise<void> {
-    if (this.voiceTranscribing) return;
-    if (this.voiceRecording) {
-      await this.stopVoice();
-      return;
+  /** 长按输入框触发录音：按住说话，松手转写。 */
+  onComposerPointerDown(event: PointerEvent): void {
+    if (!event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (this.voiceActive || this.voiceHoldTimer) return;
+
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    this.voiceHoldActive = false;
+    this.voiceHoldReleased = false;
+
+    const finish = (): void => {
+      if (this.voiceHoldTimer) {
+        clearTimeout(this.voiceHoldTimer);
+        this.voiceHoldTimer = undefined;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      if (this.voiceHoldEventCleanup === finish) {
+        this.voiceHoldEventCleanup = undefined;
+      }
+    };
+    const onMove = (moveEvent: PointerEvent): void => {
+      if (moveEvent.pointerId !== pointerId) return;
+      if (
+        Math.abs(moveEvent.clientX - startX) > 12 ||
+        Math.abs(moveEvent.clientY - startY) > 12
+      ) {
+        finish();
+      }
+    };
+    const onPointerUp = (upEvent: PointerEvent): void => {
+      if (upEvent.pointerId !== pointerId) return;
+      finish();
+      if (!this.voiceHoldActive) return;
+      this.voiceHoldReleased = true;
+      if (this.voiceRecording) {
+        void this.stopVoice();
+      }
+    };
+
+    this.voiceHoldEventCleanup = finish;
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+
+    this.voiceHoldTimer = setTimeout(() => {
+      this.voiceHoldTimer = undefined;
+      this.voiceHoldActive = true;
+      void this.beginVoiceHold();
+    }, 450);
+  }
+
+  onComposerContextMenu(event: MouseEvent): void {
+    if (this.voiceHoldTimer || this.voiceActive) {
+      event.preventDefault();
     }
-    await this.startVoice();
+  }
+
+  private async beginVoiceHold(): Promise<void> {
+    this.voiceHolding = true;
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    window.getSelection()?.removeAllRanges();
+    this.cdr.markForCheck();
+    try {
+      await this.startVoice();
+      this.voiceHolding = false;
+      this.cdr.markForCheck();
+      if (this.voiceHoldReleased) {
+        this.voiceHoldReleased = false;
+        if (this.voiceRecording) await this.stopVoice();
+      }
+    } finally {
+      this.voiceHolding = false;
+      if (!this.voiceRecording) {
+        this.voiceHoldActive = false;
+      }
+      this.cdr.markForCheck();
+    }
   }
 
   private async startVoice(): Promise<void> {
@@ -1088,6 +1172,8 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     const recorder = this.recorder;
     if (!this.voiceRecording || !recorder) return;
     this.voiceRecording = false;
+    this.voiceHoldActive = false;
+    this.voiceHoldReleased = false;
     this.recorder = undefined;
     this.clearVoiceTimer();
     this.voiceTranscribing = true;
@@ -1100,7 +1186,7 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     try {
       const recording = await recorder.stop();
       if (!recording || recording.durationMs < 300) {
-        this.voiceError = '录音时间太短，请点击语音后说完再结束';
+        this.voiceError = '录音时间太短，请长按输入框说话后再松开';
         return;
       }
       let response: Response;
@@ -1147,7 +1233,20 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     }
   }
 
+  private cancelVoiceHold(): void {
+    if (this.voiceHoldTimer) {
+      clearTimeout(this.voiceHoldTimer);
+      this.voiceHoldTimer = undefined;
+    }
+    this.voiceHoldEventCleanup?.();
+    this.voiceHoldEventCleanup = undefined;
+    this.voiceHoldActive = false;
+    this.voiceHoldReleased = false;
+    this.voiceHolding = false;
+  }
+
   private cancelVoice(): void {
+    this.cancelVoiceHold();
     this.stopVoiceStatusPoll();
     this.voiceDownloading = false;
     this.voiceDownloadPercent = null;

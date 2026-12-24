@@ -299,48 +299,47 @@
         }
       </ul>
     }
-    <textarea
-      #composer
-      [(ngModel)]="draft"
-      (input)="onDraftInput()"
-      (keydown)="onKeydown($event)"
-      rows="1"
-      placeholder="输入问题，Enter 发送"
-      title="Enter 发送，Shift+Enter 换行；/ 开头可用技能与命令"
-      aria-label="输入问题"
-    ></textarea>
+    <div
+      class="composer-field"
+      [class.voice-active]="voiceActive"
+      (pointerdown)="onComposerPointerDown($event)"
+      (contextmenu)="onComposerContextMenu($event)"
+    >
+      <textarea
+        #composer
+        [(ngModel)]="draft"
+        (input)="onDraftInput()"
+        (keydown)="onKeydown($event)"
+        rows="1"
+        placeholder="长按语音输入"
+        [title]="composerTitle"
+        aria-label="输入问题"
+      ></textarea>
+      @if (voiceActive) {
+        <div class="voice-bar" aria-live="polite">
+          @if (voiceRecording) {
+            <span class="mic-dot" aria-hidden="true"></span>
+            <span class="voice-bar-text">松开发送语音</span>
+            <span class="voice-bar-clock">{{ voiceClock }}</span>
+          } @else {
+            <span class="voice-bar-text">
+              {{ voiceHolding ? '正在准备语音…' : voiceButtonLabel }}
+            </span>
+          }
+        </div>
+      }
+    </div>
     <div class="composer-actions">
       <button
         type="button"
-        class="mic"
-        [class.recording]="voiceRecording"
-        [class.unavailable]="voiceAvailable === false"
-        [disabled]="voiceTranscribing || sending"
-        (click)="toggleVoice()"
-        [attr.aria-pressed]="voiceRecording"
-        [attr.aria-label]="voiceButtonLabel"
-        [title]="voiceButtonTitle"
+        [class.stop]="running"
+        [class.send]="!running"
+        (click)="running ? stop() : send()"
+        [disabled]="!running && (!draft.trim() || sending)"
+        [attr.aria-label]="running ? '停止' : '发送'"
+        [title]="running ? '停止当前回答' : '发送'"
       >
-        @if (voiceRecording) {
-          <span class="mic-dot" aria-hidden="true"></span>
-        }
-        {{ voiceButtonLabel }}
-      </button>
-      <button
-        type="button"
-        class="stop"
-        (click)="stop()"
-        [disabled]="!running"
-      >
-        停止
-      </button>
-      <button
-        type="button"
-        class="send"
-        (click)="send()"
-        [disabled]="!draft.trim() || sending"
-      >
-        发送
+        {{ running ? '停止' : '发送' }}
       </button>
     </div>
   </footer>
