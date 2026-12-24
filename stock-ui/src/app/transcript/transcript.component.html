@@ -37,6 +37,24 @@
         <section class="turn">
           <div class="user-bubble">{{ turn.prompt }}</div>
 
+          @if (turn.entries.length) {
+            <details
+              class="process"
+              [open]="processOpenState(turn)"
+              (toggle)="onProcessToggle(turn, $event)"
+              [attr.data-turn]="turn.index"
+            >
+              <summary class="process-head">
+                <span
+                  class="process-dot"
+                  [class.running]="turn.running"
+                  aria-hidden="true"
+                ></span>
+                <b>执行过程</b>
+                <span class="process-meta">{{ processMeta(turn) }}</span>
+                <span class="chevron" aria-hidden="true">›</span>
+              </summary>
+              <div class="process-body">
           @for (entry of turn.entries; track entry.key) {
             @switch (entry.kind) {
               @case ('thought') {
@@ -220,6 +238,9 @@
                 ></article>
               }
             }
+          }
+              </div>
+            </details>
           }
 
           @if (turn.answer) {

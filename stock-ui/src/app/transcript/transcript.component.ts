@@ -201,6 +201,10 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   sending = false;
   /** Process steps start folded; only the final answer is always visible. */
   allCollapsed = true;
+  /** Explicitly set open state of each turn's process fold, keyed by turn index. */
+  private processOpen = new Map<number, boolean>();
+  /** Turn indexes that were running on the previous transcript push. */
+  private runningTurns = new Set<number>();
   draft = '';
   error: string | null = null;
   /** Answer progress for the AskUserQuestion card, if one is pending. */
@@ -323,6 +327,8 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     this.voiceError = null;
     this.turns = [];
     this.running = false;
+    this.processOpen.clear();
+    this.runningTurns.clear();
     this.error = null;
     this.askState = null;
     this.pendingApproval = null;
@@ -946,6 +952,38 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
   }
 
   /**
+   * Whether a turn's whole process fold is open.  A running turn is open by
+   * default so steps stream in; finished turns are folded until opened.
+   */
+  processOpenState(turn: TranscriptTurn): boolean {
+    const explicit = this.processOpen.get(turn.index);
+    return explicit === undefined ? turn.running : explicit;
+  }
+
+  /** Records the user's choice on a turn's process fold. */
+  onProcessToggle(turn: TranscriptTurn, event: Event): void {
+    const details = event.target as HTMLDetailsElement | null;
+    if (!details || details.tagName !== 'DETAILS') return;
+    if (details.getAttribute('data-turn') !== String(turn.index)) return;
+    this.processOpen.set(turn.index, details.open);
+    this.cdr.markForCheck();
+  }
+
+  /** Short summary shown next to a turn's process fold. */
+  processMeta(turn: TranscriptTurn): string {
+    let thoughts = 0;
+    let tools = 0;
+    for (const entry of turn.entries) {
+      if (entry.kind === 'thought') thoughts += 1;
+      else if (entry.kind === 'tool') tools += 1;
+    }
+    const parts: string[] = [];
+    if (thoughts) parts.push(`${thoughts} 次思考`);
+    if (tools) parts.push(`${tools} 个工具调用`);
+    return parts.join(' · ') || '查看详情';
+  }
+
+  /**
    * Collapses or expands every process step at once.  The final answer is
    * always visible; only the thinking and tool steps are folded.
    */
@@ -1327,6 +1365,19 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
       try {
         const payload = JSON.parse(event.data) as TranscriptPayload;
         this.turns = Array.isArray(payload.turns) ? payload.turns : [];
+        const nextRunning = new Set<number>();
+        for (const turn of this.turns) {
+          if (!turn.running) continue;
+          nextRunning.add(turn.index);
+        }
+        // A turn folded once its run finishes; its steps return to the
+        // default folded state so expanding it starts clean.
+        for (const index of this.runningTurns) {
+          if (nextRunning.has(index)) continue;
+          this.processOpen.set(index, false);
+          this.closeTurnSteps(index);
+        }
+        this.runningTurns = nextRunning;
         this.running = payload.running === true;
         this.ready = payload.ready !== false;
         this.connected = true;
@@ -1437,6 +1488,18 @@ export class TranscriptComponent implements OnChanges, OnDestroy {
     } catch {
       // Ignore.
     }
+  }
+
+  /** Folds every inner step of a turn when that turn finishes. */
+  private closeTurnSteps(turnIndex: number): void {
+    const root = this.scroller?.nativeElement;
+    if (!root) return;
+    const turn = root.querySelector<HTMLDetailsElement>(
+      `details[data-turn="${turnIndex}"]`,
+    );
+    turn?.querySelectorAll<HTMLDetailsElement>('details[data-step]').forEach((step) => {
+      step.open = false;
+    });
   }
 
   private parseArgs(args: string | undefined): Record<string, unknown> | null {

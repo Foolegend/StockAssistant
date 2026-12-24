@@ -127,6 +127,75 @@
   overflow-wrap: anywhere;
 }
 
+/* --- turn process fold ------------------------------------------------ */
+
+.process {
+  margin: 12px 0 0;
+  padding: 9px 12px;
+  border: 1px solid #e2e9f1;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.process > summary.process-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.process > summary.process-head::-webkit-details-marker {
+  display: none;
+}
+
+.process-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b6c0cd;
+}
+
+.process-dot.running {
+  background: #73a896;
+  animation: transcript-pulse 1.2s ease-in-out infinite;
+}
+
+.process-head b {
+  color: #2d3e54;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.process-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: #7f93ad;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.process-head .chevron {
+  margin-left: auto;
+  color: #8a97a6;
+}
+
+.process[open] > summary.process-head .chevron {
+  transform: rotate(90deg);
+}
+
+.process-body {
+  margin-top: 2px;
+}
+
+.process-body > :first-child {
+  margin-top: 8px;
+}
+
 /* --- thinking --------------------------------------------------------- */
 
 .thought {
@@ -1046,14 +1115,15 @@
 
 @media (max-width: 760px) {
   .composer {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-end;
     gap: 8px;
     padding: 10px 13px 12px;
   }
 
   .composer-field {
-    flex: 1 1 100%;
-    order: 2;
+    flex: 1 1 auto;
+    order: 1;
   }
 
   .composer-field textarea {
@@ -1070,13 +1140,12 @@
   }
 
   .composer-actions {
-    flex: 1 1 100%;
-    order: 1;
-    justify-content: flex-end;
+    flex: 0 0 auto;
+    order: 2;
   }
 
   .composer-actions button {
-    min-height: 38px;
+    min-height: 42px;
     padding: 0 12px;
   }
 }
