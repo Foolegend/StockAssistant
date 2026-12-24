@@ -1032,6 +1032,7 @@
 
   .composer textarea {
     flex: 1 1 100%;
+    order: 2;
     width: 100%;
     min-height: 44px;
     max-height: 120px;
@@ -1042,6 +1043,7 @@
 
   .composer-actions {
     flex: 1 1 100%;
+    order: 1;
     justify-content: flex-end;
   }
 
