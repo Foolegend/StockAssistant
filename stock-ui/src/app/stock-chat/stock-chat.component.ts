@@ -237,6 +237,8 @@ export class StockChatComponent implements OnDestroy {
   connectionUrls: string[] = [];
   connectionPublicUrl: string | null = null;
   connectionListenHost: string | null = null;
+  connectionTesting = false;
+  connectionTestResult: { ok: boolean; message: string } | null = null;
 
   /** Native APK update prompt state. */
   pendingUpdate: PendingAppUpdate | null = null;
@@ -369,6 +371,7 @@ export class StockChatComponent implements OnDestroy {
   closeConnection(): void {
     this.connectionOpen = false;
     this.connectionError = null;
+    this.connectionTestResult = null;
     this.cdr.markForCheck();
   }
 
@@ -377,6 +380,7 @@ export class StockChatComponent implements OnDestroy {
     this.connectionUrl = config.baseUrl;
     this.connectionToken = config.token;
     this.connectionError = null;
+    this.connectionTestResult = null;
     this.connectionUrls = [];
     this.connectionPublicUrl = null;
     this.connectionListenHost = null;
@@ -419,7 +423,101 @@ export class StockChatComponent implements OnDestroy {
 
   useConnectionUrl(url: string): void {
     this.connectionUrl = url;
+    this.connectionTestResult = null;
     this.cdr.markForCheck();
+  }
+
+  /** Tests reachability and pairing token before saving the connection. */
+  async testConnection(): Promise<void> {
+    const rawUrl = this.connectionUrl.trim();
+    const token = this.connectionToken.trim();
+    this.connectionError = null;
+    this.connectionTestResult = null;
+    if (!/^https?:\/\//i.test(rawUrl)) {
+      this.connectionError = '服务器地址需以 http:// 或 https:// 开头';
+      this.cdr.markForCheck();
+      return;
+    }
+    if (!token) {
+      this.connectionError = '请填写配对令牌';
+      this.cdr.markForCheck();
+      return;
+    }
+    const base = rawUrl.replace(/\/+$/, '');
+    this.connectionTesting = true;
+    this.cdr.markForCheck();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      let health: Response;
+      try {
+        health = await fetch(`${base}/health`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+      } catch (error) {
+        const reason =
+          error instanceof Error && error.name === 'AbortError'
+            ? '请求超时（10 秒）'
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        this.connectionTestResult = {
+          ok: false,
+          message: `无法连接服务器：${reason}。请确认电脑后端已启动、外网隧道开启且网络可用。`,
+        };
+        return;
+      }
+      if (!health.ok) {
+        this.connectionTestResult = {
+          ok: false,
+          message: `服务器健康检查失败（HTTP ${health.status}）`,
+        };
+        return;
+      }
+      const response = await fetch(`${base}/sessions`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
+      if (response.status === 401) {
+        this.connectionTestResult = {
+          ok: false,
+          message:
+            '服务器可达，但配对令牌无效（401）。请从电脑端「连接」或 stock-server/data/terminal-token.txt 重新复制完整令牌。',
+        };
+        return;
+      }
+      if (!response.ok) {
+        this.connectionTestResult = {
+          ok: false,
+          message: `服务器返回错误：${await this.readError(response)}`,
+        };
+        return;
+      }
+      const body = (await response.json().catch(() => ({}))) as {
+        sessions?: unknown;
+      };
+      const count = Array.isArray(body.sessions) ? body.sessions.length : 0;
+      this.connectionTestResult = {
+        ok: true,
+        message: `连接成功：服务器可达，令牌有效（当前 ${count} 个会话）。`,
+      };
+    } catch (error) {
+      const reason =
+        error instanceof Error && error.name === 'AbortError'
+          ? '请求超时（10 秒）'
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      this.connectionTestResult = {
+        ok: false,
+        message: `测试失败：${reason}`,
+      };
+    } finally {
+      clearTimeout(timer);
+      this.connectionTesting = false;
+      this.cdr.markForCheck();
+    }
   }
 
   saveConnection(): void {
@@ -712,13 +810,17 @@ export class StockChatComponent implements OnDestroy {
   private async loadTerminalSessions(): Promise<void> {
     try {
       const sessions = await this.fetchTerminalSessions();
+      this.apiError = null;
       if (!sessions.length) {
         await this.createTerminalSession();
         return;
       }
       this.applySessions(sessions);
-    } catch {
-      this.apiError = '无法连接终端服务，请确认后端已启动';
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      this.apiError = message
+        ? `无法连接终端服务：${message}`
+        : '无法连接终端服务，请确认后端已启动';
       this.cdr.markForCheck();
     }
   }
@@ -726,6 +828,7 @@ export class StockChatComponent implements OnDestroy {
   private async refreshTerminalSessions(): Promise<void> {
     try {
       this.applySessions(await this.fetchTerminalSessions());
+      this.apiError = null;
     } catch {
       // Transient polling failure: keep the current list.
     }

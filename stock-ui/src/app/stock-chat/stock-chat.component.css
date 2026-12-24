@@ -1892,6 +1892,69 @@ button:disabled {
   margin-top: 16px;
 }
 
+.connection-test {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #b9cde5;
+  border-radius: 6px;
+  color: #2f5f9b;
+  background: #f5f9ff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.connection-test:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.modal-test-result {
+  margin-top: 14px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.modal-test-result.ok {
+  border: 1px solid #b9dcc6;
+  color: #2f6f4a;
+  background: #f2fbf5;
+}
+
+.modal-test-result.fail {
+  border: 1px solid #e7c7bd;
+  color: #9a493c;
+  background: #fff9f6;
+}
+
+.api-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #f0c9c0;
+  color: #9a493c;
+  background: #fff4f2;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.api-error-banner button {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1px solid #d9a79b;
+  border-radius: 5px;
+  color: #8c3f32;
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
 .connection-reset {
   height: 34px;
   padding: 0 12px;

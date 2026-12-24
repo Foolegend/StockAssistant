@@ -1112,9 +1112,22 @@ const server = Bun.serve<SocketData>({
     }
 
     // Pairing token bootstrap: only reachable from the local machine.
+    // Tunnel proxies (Tailscale Funnel / etc.) also connect from loopback, so
+    // additionally require a loopback Host header to avoid exposing the token
+    // through a public tunnel URL.
     if (method === 'GET' && url.pathname === '/auth/token') {
       const address = requestAddress(srv, request);
-      if (!isLoopbackAddress(address)) {
+      const rawHost = (request.headers.get('host') ?? '').trim().toLowerCase();
+      let hostHeader = rawHost.split(':')[0];
+      if (rawHost.startsWith('[')) {
+        const end = rawHost.indexOf(']');
+        hostHeader = end > 0 ? rawHost.slice(1, end) : rawHost;
+      }
+      const localHost =
+        hostHeader === 'localhost' ||
+        hostHeader === '127.0.0.1' ||
+        hostHeader === '::1';
+      if (!isLoopbackAddress(address) || !localHost) {
         return json({ detail: '配对令牌仅允许从本机获取' }, 403);
       }
       return json({

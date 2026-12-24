@@ -230,6 +230,13 @@
       </div>
     </header>
 
+    @if (apiError) {
+      <div class="api-error-banner" role="alert">
+        <span>{{ apiError }}</span>
+        <button type="button" (click)="openConnection()">检查连接</button>
+      </div>
+    }
+
     <div
       class="content-layout terminal-layout"
       [class.raw-terminal]="showRawTerminal"
@@ -682,7 +689,7 @@
             <header class="modal-header">
               <div>
                 <h2>服务器连接</h2>
-                <p>手机与电脑在同一局域网时，填写电脑后端地址和配对令牌即可连接；电脑浏览器会自动获取本机令牌。</p>
+                <p>填写电脑后端地址（局域网地址或外网 HTTPS 地址）和配对令牌即可连接；电脑浏览器会自动获取本机令牌。</p>
               </div>
               <button
                 class="modal-close"
@@ -695,6 +702,16 @@
             </header>
             @if (connectionError) {
               <div class="modal-error" role="alert">{{ connectionError }}</div>
+            }
+            @if (connectionTestResult) {
+              <div
+                class="modal-test-result"
+                [class.ok]="connectionTestResult.ok"
+                [class.fail]="!connectionTestResult.ok"
+                role="status"
+                >
+                {{ connectionTestResult.message }}
+              </div>
             }
             <div class="connection-form">
               <label>
@@ -774,8 +791,8 @@
             }
             @if (isNativeApp) {
               <p class="modal-hint">
-                安卓 App：填写电脑后端地址（如 <code>http://192.168.0.119:8015</code>）
-                和配对令牌；手机与电脑在同一局域网或 Tailscale 网络即可。
+                安卓 App：填写电脑后端地址（局域网如 <code>http://192.168.0.119:8015</code>，
+                或外网如 <code>https://主机名.tailnet.ts.net</code>）和配对令牌，可先点「测试连接」确认。
               </p>
             } @else {
               <p class="modal-hint">
@@ -785,6 +802,14 @@
               </p>
             }
             <div class="connection-actions">
+              <button
+                type="button"
+                class="connection-test"
+                [disabled]="connectionTesting"
+                (click)="testConnection()"
+                >
+                {{ connectionTesting ? '测试中…' : '测试连接' }}
+              </button>
               <button
                 type="button"
                 class="preference-add"
