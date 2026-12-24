@@ -578,8 +578,12 @@ export class StockChatComponent implements OnDestroy {
         this.pendingUpdate.downloadUrl,
         this.pendingUpdate.versionName,
       );
-      this.updateMessage =
-        '已开始下载新版本，完成后会弹出系统安装界面，请点击「安装」。';
+      // 已开始下载，关闭弹窗；下载进度由系统下载通知展示，
+      // 完成后系统会自动拉起安装界面。
+      this.updateMessage = null;
+      this.updateError = null;
+      this.updateOpen = false;
+      this.pendingUpdate = null;
     } catch (error) {
       const message =
         error instanceof Error ? error.message : String(error ?? '');
