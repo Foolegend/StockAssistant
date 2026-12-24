@@ -1022,3 +1022,31 @@
   font-size: 11px;
   cursor: pointer;
 }
+
+@media (max-width: 760px) {
+  .composer {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 13px 12px;
+  }
+
+  .composer textarea {
+    flex: 1 1 100%;
+    width: 100%;
+    min-height: 44px;
+    max-height: 120px;
+    padding: 10px 12px;
+    font-size: 14px;
+    resize: none;
+  }
+
+  .composer-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+
+  .composer-actions button {
+    min-height: 38px;
+    padding: 0 12px;
+  }
+}
