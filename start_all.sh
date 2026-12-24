@@ -60,6 +60,26 @@ if ! (exec 3<>"/dev/tcp/$PROBE_HOST/$SERVER_PORT") 2>/dev/null; then
     exit 1
 fi
 
+REMOTE_ENABLE=0
+case "${INVEST_REMOTE_ACCESS:-}" in
+    1|true|yes|tailscale|funnel) REMOTE_ENABLE=1 ;;
+    0|false|no|off) REMOTE_ENABLE=0 ;;
+    *)
+        if [[ -t 0 ]]; then
+            read -r -p "是否开启外网访问（Tailscale Funnel）？[y/N] " answer || answer=""
+            case "${answer,,}" in
+                y|yes|是|1) REMOTE_ENABLE=1 ;;
+            esac
+        fi
+        ;;
+esac
+if [[ "$REMOTE_ENABLE" == "1" ]]; then
+    echo "🌍 开启外网访问（Tailscale Funnel）..."
+    if ! bash "$ROOT/scripts/remote-access.sh" start; then
+        echo "⚠️  外网访问未开启，可稍后手动运行 bash scripts/remote-access.sh" >&2
+    fi
+fi
+
 echo "🌐 当前访问方式：$ACCESS_MODE"
 echo "▶️  启动前端..."
 "$ROOT/stock-ui/start_ui.sh"

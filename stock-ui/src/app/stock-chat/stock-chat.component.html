@@ -716,6 +716,26 @@
                   />
               </label>
             </div>
+            @if (connectionPublicUrl) {
+              <div class="connection-hint">
+                <p>外网地址（Tailscale Funnel，手机在外网时填写）：</p>
+                <button
+                  type="button"
+                  class="connection-url"
+                  (click)="useConnectionUrl(connectionPublicUrl)"
+                  >
+                  {{ connectionPublicUrl }}
+                </button>
+                <button
+                  type="button"
+                  class="connection-copy"
+                  (click)="copyConnectionText(connectionPublicUrl)"
+                  >
+                  复制
+                </button>
+                <p>在手机 App「服务器连接」中填入此地址和上方配对令牌即可从外网访问。</p>
+              </div>
+            }
             @if (connectionUrls.length) {
               <div class="connection-hint">
                 <p>可用局域网地址：</p>

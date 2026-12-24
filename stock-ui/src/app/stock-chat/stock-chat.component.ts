@@ -235,6 +235,7 @@ export class StockChatComponent implements OnDestroy {
   connectionToken = '';
   connectionError: string | null = null;
   connectionUrls: string[] = [];
+  connectionPublicUrl: string | null = null;
   connectionListenHost: string | null = null;
 
   /** Native APK update prompt state. */
@@ -377,6 +378,7 @@ export class StockChatComponent implements OnDestroy {
     this.connectionToken = config.token;
     this.connectionError = null;
     this.connectionUrls = [];
+    this.connectionPublicUrl = null;
     this.connectionListenHost = null;
     this.connectionOpen = true;
     this.cdr.markForCheck();
@@ -388,6 +390,7 @@ export class StockChatComponent implements OnDestroy {
         const body = (await response.json()) as {
           token?: unknown;
           urls?: unknown;
+          public_url?: unknown;
           listen_host?: unknown;
         };
         if (typeof body.token === 'string' && body.token.trim()) {
@@ -400,6 +403,9 @@ export class StockChatComponent implements OnDestroy {
           this.connectionUrls = body.urls.filter(
             (item): item is string => typeof item === 'string',
           );
+        }
+        if (typeof body.public_url === 'string' && body.public_url.trim()) {
+          this.connectionPublicUrl = body.public_url.trim();
         }
         if (typeof body.listen_host === 'string') {
           this.connectionListenHost = body.listen_host;

@@ -136,6 +136,7 @@ Copy-Item stock-server\.env.example stock-server\.env
 | `INVEST_TERMINAL_DB` | 终端会话 SQLite 路径（默认 `stock-server/data/terminal-sessions.db`） |
 | `INVEST_TERMINAL_TOKEN` | 配对令牌；未设置时自动生成并保存到 `stock-server/data/terminal-token.txt` |
 | `INVEST_TERMINAL_TOKEN_FILE` | 配对令牌文件路径（默认 `stock-server/data/terminal-token.txt`） |
+| `INVEST_PUBLIC_URL` / `INVEST_PUBLIC_URL_FILE` | 外网 HTTPS 地址（或存放地址的文件，默认 `stock-server/data/public-url.txt`），用于在连接弹窗展示并供手机 App 外网连接 |
 | `INVEST_SPEECH_MODEL` | 离线语音模型目录（默认 `stock-server/models/sense-voice-zh-en-ja-ko-yue-2024-07-17`，相对路径基于仓库根目录） |
 | `INVEST_SPEECH_LANGUAGE` | SenseVoice 识别语言，默认 `auto`（可选 `zh`、`en` 等） |
 

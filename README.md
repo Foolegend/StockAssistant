@@ -14,6 +14,7 @@
 - **定时任务**：每日定时执行分析，支持 Webhook / Telegram 完成通知
 - **工作流**：Markdown + YAML 或 JS/TS 定义多步骤/并行流程（[语法](docs/WORKFLOWS.md)）
 - **多端访问**：同一局域网内的手机浏览器 PWA，或打包为 Android APK 并支持应用内更新
+- **外网访问**：通过 Tailscale Funnel 在本机暴露 HTTPS 地址，手机 App 在外网也能直连（见 [docs/REMOTE.md](docs/REMOTE.md)）
 
 ## 🚀 快速开始
 
@@ -70,6 +71,7 @@ cd stock-ui     && .\start_ui.ps1        # Linux/macOS: ./start_ui.sh
 
 - **PWA（局域网）**：先 `cd stock-ui && npm run build`，再以访问方式 `2` 或 `3` 启动后端；手机浏览器打开 `http://电脑IP:8015`，在「连接」中填入后端地址与配对令牌，然后选择「添加到主屏幕 / 安装应用」。令牌在 `stock-server/data/terminal-token.txt` 或电脑浏览器顶部「连接」中查看。局域网 HTTP 仅作网页使用；完整 PWA 需要 HTTPS（可用 Tailscale/VPN）。
 - **Android App**：执行 `cd stock-ui && npm run cap:build:android` 生成 APK（输出 `out/apk/StockAssistant-debug.apk`），首次安装后 App 会检测服务端新版本并提示下载更新。环境要求、构建命令、手机安装与自动更新说明见 [docs/ANDROID.md](docs/ANDROID.md)。
+- **外网访问**：运行 `.\scripts\remote-access.ps1`（Linux/macOS：`bash scripts/remote-access.sh`），未安装 Tailscale 时会提示自动安装（Windows winget / Linux 官方脚本 / macOS Homebrew），随后获得 HTTPS 外网地址；在 App「服务器连接」填入该地址和配对令牌即可，详见 [docs/REMOTE.md](docs/REMOTE.md)。
 
 ## 🧩 扩展（.stock）
 

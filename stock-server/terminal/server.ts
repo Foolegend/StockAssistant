@@ -150,6 +150,29 @@ function loadOrCreateAuthToken(): string {
 
 const authToken = loadOrCreateAuthToken();
 
+const publicUrlFile =
+  process.env.INVEST_PUBLIC_URL_FILE ??
+  join(stockRoot, 'data', 'public-url.txt');
+
+/**
+ * Public HTTPS address written by the remote-access helper (e.g. Tailscale
+ * Funnel), or configured via INVEST_PUBLIC_URL. Shown in the local connection
+ * dialog so the user can copy it into the mobile app.
+ */
+function loadPublicUrl(): string | null {
+  const envUrl = (process.env.INVEST_PUBLIC_URL ?? '').trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  try {
+    const raw = readFileSync(publicUrlFile, 'utf8')
+      .replace(/^\uFEFF/, '')
+      .trim();
+    if (raw) return raw.replace(/\/+$/, '');
+  } catch {
+    // No public URL configured.
+  }
+  return null;
+}
+
 function requestAddress(server: unknown, request: Request): string | null {
   try {
     const candidate = server as {
@@ -1097,6 +1120,7 @@ const server = Bun.serve<SocketData>({
       return json({
         token: authToken,
         urls: lanUrls(),
+        public_url: loadPublicUrl(),
         listen_host: host,
         port,
       });

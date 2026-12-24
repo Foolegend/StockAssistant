@@ -89,6 +89,36 @@ try {
     }
     Write-Host "✅ 后端已就绪" -ForegroundColor Green
 
+    $remoteAccess = ''
+    if ($env:INVEST_REMOTE_ACCESS) { $remoteAccess = $env:INVEST_REMOTE_ACCESS.Trim().ToLower() }
+    $enableRemote = $remoteAccess -in @('1', 'true', 'yes', 'tailscale', 'funnel')
+    $skipRemote = $remoteAccess -in @('0', 'false', 'no', 'off')
+    if (-not $enableRemote -and -not $skipRemote) {
+        $interactive = $true
+        try {
+            if ([Console]::IsInputRedirected) { $interactive = $false }
+        }
+        catch { }
+        if ($interactive) {
+            $answer = Read-Host '是否开启外网访问（Tailscale Funnel）？[y/N]'
+            if ($answer -and $answer.Trim().ToLower() -in @('y', 'yes', '是', '1')) {
+                $enableRemote = $true
+            }
+        }
+    }
+    if ($enableRemote) {
+        Write-Host "🌍 开启外网访问（Tailscale Funnel）..." -ForegroundColor Cyan
+        try {
+            & (Join-Path $ROOT "scripts\remote-access.ps1") start
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "⚠️  外网访问未开启，可稍后手动运行 scripts\remote-access.ps1" -ForegroundColor Yellow
+            }
+        }
+        catch {
+            Write-Host "⚠️  外网访问未开启：$_" -ForegroundColor Yellow
+        }
+    }
+
     Write-Host "🌐 当前访问方式：$($script:AccessMode)" -ForegroundColor Cyan
     Write-Host "▶️  启动前端..." -ForegroundColor Cyan
     & (Join-Path $ROOT "stock-ui\start_ui.ps1")
