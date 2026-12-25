@@ -746,9 +746,9 @@
                 <button
                   type="button"
                   class="connection-copy"
-                  (click)="copyConnectionText(connectionPublicUrl)"
+                  (click)="copyConnectionText(connectionPublicUrl, 'connection-url')"
                   >
-                  复制
+                  {{ copyStates['connection-url'] === 'copied' ? '已复制' : '复制' }}
                 </button>
                 <p>在手机 App「服务器连接」中填入此地址和上方配对令牌即可从外网访问。</p>
               </div>
@@ -783,9 +783,9 @@
                 <button
                   type="button"
                   class="connection-copy"
-                  (click)="copyConnectionText(connectionToken)"
+                  (click)="copyConnectionText(connectionToken, 'connection-token')"
                   >
-                  复制
+                  {{ copyStates['connection-token'] === 'copied' ? '已复制' : '复制' }}
                 </button>
               </p>
             }

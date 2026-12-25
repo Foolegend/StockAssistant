@@ -573,14 +573,54 @@ export class StockChatComponent implements OnDestroy {
     window.location.reload();
   }
 
-  async copyConnectionText(text: string): Promise<void> {
+  async copyConnectionText(text: string, key: string): Promise<void> {
     try {
-      await navigator.clipboard.writeText(text);
+      await this.writeClipboard(text);
       this.connectionError = null;
+      this.copyStates[key] = 'copied';
     } catch {
       this.connectionError = '复制失败，请手动选择复制';
+      this.copyStates[key] = 'failed';
     }
     this.cdr.markForCheck();
+    window.setTimeout(() => {
+      this.copyStates[key] = 'idle';
+      this.cdr.markForCheck();
+    }, 1800);
+  }
+
+  /**
+   * Copies text even when the page is opened over plain HTTP (LAN / Tailscale
+   * IP), where the async Clipboard API is unavailable outside a secure context.
+   */
+  private async writeClipboard(text: string): Promise<void> {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch {
+        // Fall through to the legacy copy path.
+      }
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    const active = document.activeElement as HTMLElement | null;
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+    } finally {
+      textarea.remove();
+      active?.focus?.();
+    }
+    if (!copied) throw new Error('copy failed');
   }
 
   private async checkAppUpdate(): Promise<void> {
@@ -2067,7 +2107,7 @@ export class StockChatComponent implements OnDestroy {
     }
 
     try {
-      await navigator.clipboard.writeText(message.content);
+      await this.writeClipboard(message.content);
       this.copyStates[message.id] = 'copied';
     } catch {
       this.copyStates[message.id] = 'failed';
